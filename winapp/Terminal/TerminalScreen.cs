@@ -102,13 +102,13 @@ namespace TreSSH.Term
             return outp;
         }
 
-        /// Toàn bộ text đang hiển thị (dùng cho copy / kiểm thử).
+        /// Toàn bộ text đang hiển thị. Dòng nối bằng '\n' cố định (không theo hệ điều hành) để kết quả giống nhau mọi nền tảng.
         public string GetText(bool includeScrollback = false)
         {
             var sb = new StringBuilder();
             if (includeScrollback)
-                foreach (var l in _scroll) sb.AppendLine(LineText(l));
-            for (int y = 0; y < Rows; y++) sb.AppendLine(LineText(Line(y)));
+                foreach (var l in _scroll) sb.Append(LineText(l)).Append('\n');
+            for (int y = 0; y < Rows; y++) sb.Append(LineText(Line(y))).Append('\n');
             return sb.ToString().TrimEnd('\r', '\n');
         }
 
