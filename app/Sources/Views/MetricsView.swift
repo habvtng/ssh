@@ -22,6 +22,7 @@ struct HostMetric {
     var ioReadTot = 0.0
     var pingMs: Double? = nil
     var error: String? = nil
+    var unreachable = false   // lỗi KẾT NỐI thật (khác lỗi script/không phải Linux) — chỉ loại này mới tính là "mất kết nối"
     var hasData = false
 }
 
@@ -30,6 +31,12 @@ struct MetricsListView: View {
     @State private var data: [UUID: HostMetric] = [:]
     @State private var editingHost: Host?
     @State private var showHostSheet = false
+    @State private var history: [UUID: MetricHistory] = [:]
+    @State private var engine = AlertEngine()
+    @State private var alertTexts: [UUID: [String]] = [:]
+    @State private var settings = AlertSettings.load()
+    @State private var showAlertSettings = false
+    @State private var lastAlert = ""
 
     var body: some View {
         NavigationStack {
@@ -41,7 +48,7 @@ struct MetricsListView: View {
                     ScrollView {
                         VStack(spacing: 14) {
                             ForEach(model.hosts) { host in
-                                MetricCardView(host: host, m: data[host.id] ?? HostMetric())
+                                MetricCardView(host: host, m: data[host.id] ?? HostMetric(), history: history[host.id] ?? MetricHistory(), alerts: alertTexts[host.id] ?? [])
                                     .contextMenu {
                                         Button { editingHost = host; showHostSheet = true } label: {
                                             Label("Sửa thông tin", systemImage: "pencil")
@@ -58,11 +65,17 @@ struct MetricsListView: View {
             }
             .navigationTitle("Metrics")
             .toolbar {
+                ToolbarItem { Button { showAlertSettings = true } label: { Image(systemName: settings.enabled ? "bell" : "bell.slash") } }
                 ToolbarItem { NavigationLink { KeysView() } label: { Image(systemName: "key") } }
                 ToolbarItem { NavigationLink { ServerListView() } label: { Image(systemName: "server.rack") } }
             }
             .sheet(isPresented: $showHostSheet) { HostEditView(host: editingHost) }
-            .task { await autoRefresh() }
+            .sheet(isPresented: $showAlertSettings) { AlertSettingsView(settings: $settings) }
+            .onChange(of: settings) { _, new in new.save(); engine.settings = new }
+            .safeAreaInset(edge: .bottom) {
+                if !lastAlert.isEmpty { Text(lastAlert).font(.caption).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(.ultraThinMaterial) }
+            }
+            .task { engine.settings = settings; await autoRefresh() }
         }
     }
 
@@ -81,7 +94,21 @@ struct MetricsListView: View {
             for (id, cfg) in jobs {
                 group.addTask { (id, await Self.fetch(ssh, cfg)) }
             }
-            for await (id, m) in group { data[id] = m }
+            for await (id, m) in group { data[id] = m; record(id, m) }
+        }
+    }
+
+    /// Ghi lịch sử + chạy bộ máy cảnh báo cho một lần đo; sự cố mới → thông báo hệ thống.
+    private func record(_ id: UUID, _ m: HostMetric) {
+        let now = Date()
+        var h = history[id] ?? MetricHistory(); h.add(m, at: now); history[id] = h
+        let name = model.hosts.first { $0.id == id }.map { $0.label.isEmpty ? $0.host : $0.label } ?? "server"
+        let events = engine.evaluate(hostId: id, hostName: name, m, now: now)
+        alertTexts[id] = engine.active(id)
+        for ev in events {
+            let fired = ev.kind == .fired
+            lastAlert = (fired ? "⚠ " : "✔ ") + ev.hostName + ": " + ev.message
+            Notifier.send(title: (fired ? "⚠ Cảnh báo — " : "✔ Đã ổn — ") + ev.hostName, body: ev.message)
         }
     }
 
@@ -89,7 +116,8 @@ struct MetricsListView: View {
         var m = HostMetric()
         do {
             let t0 = Date()
-            _ = try await ssh.run(cfg, command: "echo")
+            do { _ = try await ssh.run(cfg, command: "echo") }
+            catch { m.unreachable = true; throw error }
             m.pingMs = Date().timeIntervalSince(t0) * 1000
             let out = try await ssh.run(cfg, command: script)
             parse(out, into: &m)
@@ -157,6 +185,8 @@ struct MetricCardView: View {
     #endif
     let host: Host
     let m: HostMetric
+    var history = MetricHistory()
+    var alerts: [String] = []
 
     private var compact: Bool {
         #if os(iOS)
@@ -169,6 +199,10 @@ struct MetricCardView: View {
     var body: some View {
         VStack(spacing: 10) {
             header
+            if !alerts.isEmpty {
+                Label(alerts.joined(separator: " · "), systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
+            }
             Divider()
             if m.error != nil && !m.hasData {
                 Text(m.error!).font(.caption).foregroundStyle(.red)
@@ -192,10 +226,15 @@ struct MetricCardView: View {
                     ioColumn
                 }
             }
+            if history.samples.count > 1 {
+                Divider()
+                MetricHistoryCharts(history: history)
+            }
         }
         .padding()
         .background(Color.gray.opacity(0.14))
         .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.red, lineWidth: alerts.isEmpty ? 0 : 2.5))
     }
 
     private var header: some View {

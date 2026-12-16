@@ -16,11 +16,13 @@
 		401B9F8A9D3B338B8C9E0E27 /* ProcessCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D75B6172C981CD329830DA0C /* ProcessCore.swift */; };
 		4A95AAFEEA6F5D637B275339 /* MetricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAB1D30C58618DB7E264F5AE /* MetricsView.swift */; };
 		4D65D8C279FAACA1FE563897 /* LogTailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5BB9B99D5770E1613124AF6 /* LogTailView.swift */; };
+		53F30AC307FCEFCE379079A7 /* MetricCharts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 415D413D677B0687C11F5132 /* MetricCharts.swift */; };
 		5D469E23C6AE095420A4A868 /* LocalFS.swift in Sources */ = {isa = PBXBuildFile; fileRef = A65F51F1600C65BE8886B36B /* LocalFS.swift */; };
 		5D5F5AFDA9BB9AD816FC4E23 /* HostDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B2950A78B41A39210A83BD6 /* HostDetailView.swift */; };
 		6AFC065F513915DA719F65E1 /* Citadel in Frameworks */ = {isa = PBXBuildFile; productRef = F1B65940BA19C8FC13D4AB53 /* Citadel */; };
 		6D2999B54500F6DA155E856C /* KeysView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 774FCD92F4D6C80879098B44 /* KeysView.swift */; };
 		75F6B4C30DFE90D6AA3258E5 /* SSHTerminalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 626AF1BB66B256590E0EF11C /* SSHTerminalView.swift */; };
+		78A95FEB6A8D785F8E64A119 /* MetricsMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30D7FB45E62283512D9C009F /* MetricsMonitor.swift */; };
 		80C8F3A4AC88DE64EAEF0F61 /* LogCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6BBB20C61C656A14414B688 /* LogCore.swift */; };
 		899ECCDC92AFF54FA0E28C4C /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4DF2859DA3DF1D1DC9A622A /* Keychain.swift */; };
 		9F2746402A58132A3C47BAED /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0FBD30706D1E83E38ECCD7C9 /* Assets.xcassets */; };
@@ -38,6 +40,8 @@
 		17AAE591CAB263E42951972C /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		2B2950A78B41A39210A83BD6 /* HostDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostDetailView.swift; sourceTree = "<group>"; };
 		2E8BFA243DDE28E5EAB58FD3 /* HostEditView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostEditView.swift; sourceTree = "<group>"; };
+		30D7FB45E62283512D9C009F /* MetricsMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricsMonitor.swift; sourceTree = "<group>"; };
+		415D413D677B0687C11F5132 /* MetricCharts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricCharts.swift; sourceTree = "<group>"; };
 		626AF1BB66B256590E0EF11C /* SSHTerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTerminalView.swift; sourceTree = "<group>"; };
 		696146EBEC757F77A454133F /* ServerListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerListView.swift; sourceTree = "<group>"; };
 		774FCD92F4D6C80879098B44 /* KeysView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeysView.swift; sourceTree = "<group>"; };
@@ -75,6 +79,7 @@
 				F4DF2859DA3DF1D1DC9A622A /* Keychain.swift */,
 				A65F51F1600C65BE8886B36B /* LocalFS.swift */,
 				D6BBB20C61C656A14414B688 /* LogCore.swift */,
+				30D7FB45E62283512D9C009F /* MetricsMonitor.swift */,
 				D5351F05E689A4CB87C031D4 /* Models.swift */,
 				D75B6172C981CD329830DA0C /* ProcessCore.swift */,
 			);
@@ -135,6 +140,7 @@
 				2E8BFA243DDE28E5EAB58FD3 /* HostEditView.swift */,
 				774FCD92F4D6C80879098B44 /* KeysView.swift */,
 				A5BB9B99D5770E1613124AF6 /* LogTailView.swift */,
+				415D413D677B0687C11F5132 /* MetricCharts.swift */,
 				CAB1D30C58618DB7E264F5AE /* MetricsView.swift */,
 				F336CFAE39803A543D77AF20 /* ProcessesView.swift */,
 				81F1EC4EFCE612410BACCF90 /* RootView.swift */,
@@ -232,6 +238,8 @@
 				5D469E23C6AE095420A4A868 /* LocalFS.swift in Sources */,
 				80C8F3A4AC88DE64EAEF0F61 /* LogCore.swift in Sources */,
 				4D65D8C279FAACA1FE563897 /* LogTailView.swift in Sources */,
+				53F30AC307FCEFCE379079A7 /* MetricCharts.swift in Sources */,
+				78A95FEB6A8D785F8E64A119 /* MetricsMonitor.swift in Sources */,
 				4A95AAFEEA6F5D637B275339 /* MetricsView.swift in Sources */,
 				140EBFB72BC3463139A88188 /* Models.swift in Sources */,
 				401B9F8A9D3B338B8C9E0E27 /* ProcessCore.swift in Sources */,
