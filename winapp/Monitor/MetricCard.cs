@@ -20,6 +20,8 @@ namespace TreSSH.Monitor
         static readonly Color Green = Color.FromArgb(0x2F, 0xA8, 0x4A);
         static readonly Color Orange = Color.FromArgb(0xE0, 0x9A, 0x20);
         static readonly Color Red = Color.FromArgb(0xD0, 0x40, 0x40);
+        static readonly Color Down = Color.FromArgb(0x2F, 0x7D, 0xD8);     // ↓ nhận
+        static readonly Color Up = Color.FromArgb(0xA3, 0x47, 0xBA);       // ↑ gửi
         static readonly Color Track = Color.FromArgb(0xE4, 0xE4, 0xE8);
 
         public MetricCard(string title)
@@ -27,7 +29,7 @@ namespace TreSSH.Monitor
             _title = title;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Size = new Size(380, 176);
+            Size = new Size(380, 226);
             Margin = new Padding(8);
             BackColor = Color.White;
         }
@@ -48,7 +50,9 @@ namespace TreSSH.Monitor
                 {
                     HasData = true, At = _m.At, Error = m.Error, Cpu = _m.Cpu, Cores = _m.Cores, Load = _m.Load,
                     UptimeSec = _m.UptimeSec, MemTotal = _m.MemTotal, MemUsed = _m.MemUsed,
-                    DiskSize = _m.DiskSize, DiskUsed = _m.DiskUsed, TempC = _m.TempC
+                    DiskSize = _m.DiskSize, DiskUsed = _m.DiskUsed, TempC = _m.TempC,
+                    HasNet = _m.HasNet, NetDown = _m.NetDown, NetUp = _m.NetUp,
+                    HasIo = _m.HasIo, IoRead = _m.IoRead, IoWrite = _m.IoWrite
                 };
             }
             else _m = m;
@@ -97,6 +101,29 @@ namespace TreSSH.Monitor
 
                 DrawSparkline(g, new Rectangle(pad, 88, w, 48));
 
+                // Mạng + đĩa I/O: tốc độ tức thời (đo ~0,5s). Không có số liệu thì hiện "—", không phải 0.
+                g.DrawString("Mạng", small, dim, pad, 144);
+                float nx = pad + 38;
+                if (_m.HasNet)
+                {
+                    nx = Seg(g, small, Down, "↓", nx, 144, 4);
+                    nx = Seg(g, small, Color.FromArgb(0x20, 0x20, 0x28), MetricFormat.Rate(_m.NetDown), nx, 144, 16);
+                    nx = Seg(g, small, Up, "↑", nx, 144, 4);
+                    Seg(g, small, Color.FromArgb(0x20, 0x20, 0x28), MetricFormat.Rate(_m.NetUp), nx, 144, 0);
+                }
+                else g.DrawString("—", small, dim, nx, 144);
+
+                g.DrawString("Đĩa", small, dim, pad, 168);
+                float dx = pad + 38;
+                if (_m.HasIo)
+                {
+                    dx = Seg(g, small, Color.FromArgb(0x70, 0x70, 0x78), "đọc", dx, 168, 4);
+                    dx = Seg(g, small, Color.FromArgb(0x20, 0x20, 0x28), MetricFormat.Rate(_m.IoRead), dx, 168, 16);
+                    dx = Seg(g, small, Color.FromArgb(0x70, 0x70, 0x78), "ghi", dx, 168, 4);
+                    Seg(g, small, Color.FromArgb(0x20, 0x20, 0x28), MetricFormat.Rate(_m.IoWrite), dx, 168, 0);
+                }
+                else g.DrawString("—", small, dim, dx, 168);
+
                 // Dòng chi tiết
                 var parts = new List<string>();
                 if (_m.Load.Length > 0) parts.Add("tải " + _m.Load);
@@ -108,6 +135,17 @@ namespace TreSSH.Monitor
                 if (_m.Error != null)   // đo lỗi nhưng còn số cũ: báo nhỏ ở góc
                     using (var rb = new SolidBrush(Red))
                         g.DrawString("mất kết nối — hiển thị số cũ", small, rb, pad, Height - 42);
+            }
+        }
+
+        /// Vẽ một đoạn chữ màu rồi trả về toạ độ X để vẽ đoạn kế tiếp = hết chữ + gap (pixel).
+        /// GenericTypographic không cộng khoảng đệm nên các đoạn khít nhau, và khoảng cách do ta quyết định.
+        static float Seg(Graphics g, Font f, Color c, string text, float x, float y, float gap)
+        {
+            using (var b = new SolidBrush(c))
+            {
+                g.DrawString(text, f, b, x, y, StringFormat.GenericTypographic);
+                return x + g.MeasureString(text, f, int.MaxValue, StringFormat.GenericTypographic).Width + gap;
             }
         }
 

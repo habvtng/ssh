@@ -110,6 +110,19 @@ namespace TreSSH
                 Expect(countOnCard(metric(80), isOrange) > 800, "CPU 80% đổi sang màu cam");
                 Expect(countOnCard(metric(95), isRed) > 800, "CPU 95% đổi sang màu đỏ");
                 Expect(countOnCard(new Monitor.HostMetric { Error = "Connection refused" }, isRed) > 20, "thẻ lỗi hiện chữ đỏ");
+
+                // Dòng Mạng/Đĩa: mũi tên ↓ và chữ "nhận" vẽ màu xanh dương chỉ khi có số liệu mạng. So sánh
+                // hai thẻ chỉ khác HasNet để tránh phụ thuộc vào độ đậm của chữ khử răng cưa.
+                Func<System.Drawing.Color, bool> isBlue = c => c.B > 160 && c.R < 120 && c.G > 80 && c.G < 170;
+                var noNet = metric(20);
+                var withNet = metric(20); withNet.HasNet = true; withNet.NetDown = 1.5e6; withNet.NetUp = 2e5;
+                withNet.HasIo = true; withNet.IoRead = 0; withNet.IoWrite = 3e6;
+                int blueNo = countOnCard(noNet, isBlue), blueYes = countOnCard(withNet, isBlue);
+                Expect(blueYes > blueNo + 5, "thẻ vẽ dòng Mạng khi có số liệu (" + blueNo + " → " + blueYes + " px xanh dương)");
+                // Có số liệu đĩa: chữ "đọc/ghi" + số làm thẻ có thêm điểm ảnh tối so với thẻ chỉ có "—".
+                Func<System.Drawing.Color, bool> isDark = c => c.R < 100 && c.G < 100 && c.B < 110;
+                var ioOnly = metric(20); ioOnly.HasIo = true; ioOnly.IoRead = 1.2e6; ioOnly.IoWrite = 9.9e6;
+                Expect(countOnCard(ioOnly, isDark) > countOnCard(noNet, isDark), "thẻ vẽ dòng Đĩa khi có số liệu I/O");
                 return _selfFail == 0 ? 0 : 1;
             }
             catch (Exception ex)

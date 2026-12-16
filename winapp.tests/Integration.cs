@@ -126,6 +126,11 @@ namespace TreSSH.Tests
                 Check(m.UptimeSec > 0, "uptime > 0", m.UptimeSec.ToString());
                 Check(m.DiskSize > 0 && m.DiskUsed >= 0, "đĩa gốc đọc được", m.DiskUsed + "/" + m.DiskSize);
                 Check(m.Load.Length > 0, "load average", m.Load);
+                Check(m.HasNet && m.NetDown >= 0 && m.NetUp >= 0, "đọc được mạng của interface vật lý", "HasNet=" + m.HasNet);
+                // Đĩa vật lý có hay không tuỳ máy (VPS dùng dm-/md thì không thấy) → chỉ kiểm khi có.
+                Check(!m.HasIo || (m.IoRead >= 0 && m.IoWrite >= 0), "đĩa I/O hợp lệ nếu có", "HasIo=" + m.HasIo);
+                Console.WriteLine("       → mạng ↓ " + Monitor.MetricFormat.Rate(m.NetDown) + " ↑ " + Monitor.MetricFormat.Rate(m.NetUp)
+                    + (m.HasIo ? "  đĩa đọc " + Monitor.MetricFormat.Rate(m.IoRead) + " ghi " + Monitor.MetricFormat.Rate(m.IoWrite) : "  (không thấy đĩa vật lý)"));
                 Console.WriteLine("       → CPU " + m.Cpu + "%  " + m.Cores + " lõi  RAM " + Monitor.MetricFormat.Bytes(m.MemUsed) + "/" + Monitor.MetricFormat.Bytes(m.MemTotal)
                     + "  đĩa " + Monitor.MetricFormat.Bytes(m.DiskUsed) + "/" + Monitor.MetricFormat.Bytes(m.DiskSize) + "  load " + m.Load + "  lần đầu " + first + "ms");
 

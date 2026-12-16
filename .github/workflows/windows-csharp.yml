@@ -22,7 +22,7 @@ jobs:
       - name: Build
         run: dotnet build winapp/TreSSH.Win.csproj -c Release
 
-      # 62 ca: parser VT100/xterm (màu, cuộn, alt screen, UTF-8 tách gói, resize…) + phân tích số đo CPU/RAM.
+      # 73 ca: parser VT100/xterm (màu, cuộn, alt screen, UTF-8 tách gói, resize…) + phân tích số đo CPU/RAM/mạng/đĩa.
       - name: Test lõi terminal
         run: dotnet run --project winapp.tests -c Release
 

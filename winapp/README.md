@@ -31,13 +31,19 @@ Mở được nhiều tab, kể cả nhiều phiên tới cùng một server. Đ
 Chạy được vim / nano / htop / less / tmux (màn hình phụ, 256 màu + truecolor, phím mũi tên application mode,
 bracketed paste, đổi cỡ cửa sổ báo tới server). Gõ tiếng Việt qua Unikey/EVKey hoạt động như thường.
 
-### Giám sát CPU / RAM
+### Giám sát CPU / RAM / mạng / đĩa I/O
 
 Bấm **Giám sát** ở thanh bên (hoặc *Server → Giám sát CPU / RAM*) → tab 📊 hiện một **thẻ cho mỗi server**:
-thanh CPU (kèm số lõi), thanh RAM (đã dùng / tổng), biểu đồ CPU ~3 phút gần nhất, và dòng chi tiết
+thanh CPU (kèm số lõi), thanh RAM (đã dùng / tổng), biểu đồ CPU ~3 phút gần nhất, **tốc độ mạng ↓ nhận / ↑ gửi**,
+**tốc độ đĩa đọc / ghi** (byte/giây), và dòng chi tiết
 (tải, thời gian chạy, % đĩa gốc, nhiệt độ nếu có). Màu theo mức: xanh < 70%, cam < 90%, đỏ còn lại.
 Chu kỳ làm mới chọn 2 / 3 / 5 / 10 / 30 giây; mỗi server giữ **một kết nối SSH** dùng lại mọi lần đo,
 mất kết nối thì thẻ báo lỗi (giữ số cũ) và tự nối lại ở lần đo sau.
+
+Mạng cộng byte của các interface **vật lý**: bỏ `lo` và interface ảo (`docker*`, `veth*`, `br-*`, `virbr*`, `cni*`,
+`flannel*`, `cali*`, `kube*`) — không thì traffic container bị đếm lặp qua veth + docker0 + eth0 trên máy chạy Docker.
+Đĩa cộng các đĩa **nguyên** (`sd*`, `vd*`, `xvd*`, `nvme*n*`, `mmcblk*`), không cộng phân vùng để khỏi đếm đôi.
+Máy không có interface/đĩa vật lý nhìn thấy được (container, VPS dùng `dm-`/`md`) thì dòng đó hiện **—** thay vì số 0.
 
 Yêu cầu server **Linux** (đọc `/proc`) có `awk`, `sh`, `base64`. Xem script đo:
 `dotnet run --project winapp.tests -- --print-script`.
@@ -74,10 +80,10 @@ dotnet build -c Release        # → bin/Release/net45/TreSSH.exe
 ### Kiểm thử
 
 ```bash
-# 62 ca: parser terminal + phân tích số đo CPU/RAM (chạy được trên macOS/Linux, không cần server)
+# 73 ca: parser terminal + phân tích số đo CPU/RAM/mạng/đĩa (chạy được trên macOS/Linux, không cần server)
 dotnet run --project winapp.tests
 
-# 26 ca tích hợp với sshd THẬT: terminal (lệnh, màu, tiếng Việt, đổi cỡ cửa sổ, exit) + SFTP + copy 4 chiều + đo CPU/RAM
+# 28 ca tích hợp với sshd THẬT: terminal (lệnh, màu, tiếng Việt, đổi cỡ cửa sổ, exit) + SFTP + copy 4 chiều + đo CPU/RAM/mạng/đĩa
 docker run -d --name tre-sshd -p 2299:22 alpine:3.20 sh -c "apk add --no-cache openssh openssh-sftp-server bash >/dev/null \
   && ssh-keygen -A >/dev/null && echo 'root:treTest123' | chpasswd \
   && sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin yes/; s/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config \
@@ -110,10 +116,12 @@ CI: [`.github/workflows/windows-csharp.yml`](../.github/workflows/windows-csharp
   (một `SshClient` giữ lâu, không ném lỗi — lỗi nằm trong `HostMetric.Error`) → `MetricCard`/`MonitorPage`.
   Script lấy 2 mẫu `/proc/stat` cách 0,5s trong cùng một lần chạy nên không cần giữ trạng thái giữa các lần đo
   (cùng cách với app macOS). Lệnh gửi đi là `echo <base64> | base64 -d | sh` để chạy được dù shell đăng nhập là
-  bash/fish/csh. Số đọc bằng `InvariantCulture` (Windows tiếng Việt dùng dấu phẩy thập phân). Script ghép bằng
+  bash/fish/csh. Tốc độ tính theo **thời gian thực** giữa 2 mẫu (đọc từ `/proc/uptime`) chứ không giả định đúng 0,5s; số lớn in bằng
+  `printf "%.0f"` vì `mawk 1.3.3` (Ubuntu 18.04) in số ≥ 2³¹ ra dạng khoa học. Đã chạy script trên busybox awk,
+  mawk 1.3.3 và 1.3.4. Số đọc bằng `InvariantCulture` (Windows tiếng Việt dùng dấu phẩy thập phân). Script ghép bằng
   `"\n"` tường minh, không dùng chuỗi nguyên văn nhiều dòng (checkout CRLF trên Windows sẽ làm hỏng script).
 - **Giới hạn terminal hiện tại:** chưa có chuột cho vim/tmux (mouse reporting), chưa vẽ ký tự rộng 2 ô (CJK/emoji),
-  chưa chia pane, chưa có theme tùy chỉnh. **Giám sát** chưa có mạng/đĩa I/O/tiến trình, và chưa cảnh báo khi vượt ngưỡng.
+  chưa chia pane, chưa có theme tùy chỉnh. **Giám sát** chưa có danh sách tiến trình, chưa cảnh báo khi vượt ngưỡng, và chưa vẽ biểu đồ lịch sử cho mạng/đĩa (chỉ CPU).
 - **Lỗ hổng đã biết của SSH.NET 2020.0.2:** GHSA-mggc-4xg6-vcxf và GHSA-q939-rpr3-3284 — cả hai nằm ở `ScpClient`.
   App chỉ dùng `SftpClient` + `ShellStream` nên không bị ảnh hưởng. **Đừng thêm `ScpClient`** nếu chưa nâng
   SSH.NET lên ≥ 2026.0.0 (bản đó không còn target net45 → phải bỏ ràng buộc chạy trên Windows 8/Server 2012).

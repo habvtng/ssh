@@ -257,6 +257,24 @@ namespace TreSSH.Tests
             Check(!MetricsParser.Parse("CPU:5\nMEMTOTAL:1024\nTEMP:999999").TempC.HasValue, "TEMP quá vô lý → bỏ qua");
             Check(MetricsParser.Parse(good.Replace("\n", "\r\n")).HasData, "đầu ra CRLF vẫn đọc được");
 
+            // ---- Mạng + đĩa I/O ----
+            Check(!m.HasNet && !m.HasIo, "thiếu khóa NET/IO → HasNet/HasIo = false (hiện \"—\", không phải 0)");
+            var withIo = MetricsParser.Parse(good + "NETDOWN:1250000\nNETUP:340000\nIOREAD:0\nIOWRITE:2200000\n");
+            Check(withIo.HasNet && withIo.HasIo, "có khóa NET/IO → HasNet/HasIo");
+            Eq(1250000.0, withIo.NetDown, "tốc độ nhận");
+            Eq(340000.0, withIo.NetUp, "tốc độ gửi");
+            Eq(2200000.0, withIo.IoWrite, "tốc độ ghi đĩa");
+            Eq(0.0, withIo.IoRead, "tốc độ đọc đĩa = 0 vẫn là dữ liệu hợp lệ");
+            var onlyNet = MetricsParser.Parse(good + "NETDOWN:5\nNETUP:6\n");
+            Check(onlyNet.HasNet && !onlyNet.HasIo, "chỉ có mạng (máy không thấy đĩa vật lý)");
+            var neg = MetricsParser.Parse(good + "NETDOWN:-50\nNETUP:-1\nIOREAD:-7\nIOWRITE:-9\n");
+            Check(neg.NetDown == 0 && neg.NetUp == 0 && neg.IoRead == 0 && neg.IoWrite == 0, "tốc độ âm (bộ đếm reset) bị kẹp về 0");
+            Check(!MetricsParser.Parse(good + "NETDOWN:5\n").HasNet, "thiếu NETUP → coi như không có mạng");
+            var big = MetricsParser.Parse(good + "NETDOWN:1250000000000\nNETUP:0\n");
+            Eq(1250000000000.0, big.NetDown, "số lớn hơn 2^32 không bị tràn");
+            var oc2 = CultureInfo.CurrentCulture; CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            try { Eq("1.2M/s", MetricFormat.Rate(1250000), "định dạng tốc độ"); } finally { CultureInfo.CurrentCulture = oc2; }
+
             Eq(0.0, MetricFormat.Fraction(5, 0), "tỉ lệ khi tổng = 0 không chia cho 0");
             var oc = CultureInfo.CurrentCulture; CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             try { Eq("7.7G", MetricFormat.Bytes(8279482368), "định dạng dung lượng"); } finally { CultureInfo.CurrentCulture = oc; }
