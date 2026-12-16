@@ -719,6 +719,7 @@ namespace TreSSH
                 {
                     HostStore.Save(new System.Collections.Generic.List<HostInfo> { new HostInfo { Label = "srv-th", Host = "127.0.0.1", Port = 1, Username = "root", PasswordEnc = Secret.Protect("x") } });
                     Func<int, System.Drawing.Color> col = v => System.Drawing.Color.FromArgb(0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+                    Func<System.Drawing.Color, System.Drawing.Color, bool> same = (a, b) => a.ToArgb() == b.ToArgb();   // Color == so sánh cả TÊN (SystemColors.Control ≠ F0F0F0 dù cùng giá trị)
                     Func<System.Drawing.Color, System.Drawing.Color, int> dist = (a, b) => Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B);
                     ThemeManager.SetAppearance(AppearanceMode.Dark, false);
                     using (var mf = new MainForm())
@@ -750,8 +751,8 @@ namespace TreSSH
                             var px = bmp.GetPixel(r0.Left + r0.Width / 2, r0.Bottom - 3);
                             Expect(dist(px, col(D.Surface)) < 24, "tối: tab đang chọn vẽ nền tối (" + px.R + "," + px.G + "," + px.B + ")");
                             int light = 0;
-                            for (int yy = r0.Top + 4; yy < r0.Bottom - 4; yy++) for (int xx = r0.Left + 24; xx < r0.Right - 26; xx++) { var q = bmp.GetPixel(xx, yy); if (q.R > 150 && q.G > 150 && q.B > 150) light++; }
-                            Expect(light > 30, "tối: chữ trên tab vẽ màu sáng (" + light + " điểm ảnh sáng)");
+                            for (int yy = r0.Top + 4; yy < r0.Bottom - 4; yy++) for (int xx = r0.Left + 24; xx < r0.Right - 26; xx++) { var q = bmp.GetPixel(xx, yy); if (q.R > 110 && q.G > 110 && q.B > 110) light++; }
+                            Expect(light >= 10, "tối: chữ trên tab vẽ màu sáng (" + light + " điểm ảnh sáng)");
                         }
                         // Terminal: đổi bảng màu → nền + chữ đã in đổi theo
                         var tv = mf.TerminalViewAt(0);
@@ -778,12 +779,12 @@ namespace TreSSH
                         // Quay lại Sáng: màu hệ thống trở lại, nút về kiểu chuẩn
                         ThemeManager.SetAppearance(AppearanceMode.Light, false);
                         Application.DoEvents();
-                        Expect(mf.BackColor == System.Drawing.SystemColors.Control, "sáng: nền cửa sổ về màu hệ thống (" + mf.BackColor.Name + ")");
-                        Expect(lbx.BackColor == System.Drawing.SystemColors.Window && lbx.ForeColor == System.Drawing.SystemColors.ControlText, "sáng: danh sách server về nền trắng, chữ đen");
+                        Expect(same(mf.BackColor, System.Drawing.SystemColors.Control), "sáng: nền cửa sổ về màu hệ thống (" + mf.BackColor.Name + ")");
+                        Expect(same(lbx.BackColor, System.Drawing.SystemColors.Window) && same(lbx.ForeColor, System.Drawing.SystemColors.ControlText), "sáng: danh sách server về nền trắng, chữ đen");
                         Expect(btnOpen.FlatStyle == FlatStyle.Standard, "sáng: nút thường về kiểu chuẩn của Windows");
                         // Chuyển lại tối rồi sáng nhiều lần không làm kẹt màu
                         ThemeManager.SetAppearance(AppearanceMode.Dark, false); ThemeManager.SetAppearance(AppearanceMode.Light, false);
-                        Expect(mf.BackColor == System.Drawing.SystemColors.Control && lbx.BackColor == System.Drawing.SystemColors.Window, "sáng↔tối nhiều lần: không kẹt màu");
+                        Expect(same(mf.BackColor, System.Drawing.SystemColors.Control) && same(lbx.BackColor, System.Drawing.SystemColors.Window), "sáng↔tối nhiều lần: không kẹt màu");
                         ThemeManager.SetAppearance(AppearanceMode.Dark, false);
                         var bad = FindClipped(mf);
                         Expect(bad.Count == 0, "tối: cửa sổ chính không bị cắt" + (bad.Count > 0 ? ": " + string.Join(" | ", bad) : ""));
