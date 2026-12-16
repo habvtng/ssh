@@ -117,6 +117,35 @@ Các chốt an toàn (kill là thao tác phá hoại trên server thật):
 
 Yêu cầu server Linux có lệnh `ps` (busybox hoặc procps — Debian/Ubuntu tối giản cần `apt install procps`).
 
+### Theo dõi log file (`tail -F`)
+
+Nút **Log file** ở thanh bên, chuột phải một server → *Theo dõi log file*, hoặc *Server → Theo dõi log file…*. Mỗi lần mở là một tab mới
+(theo dõi nhiều file cùng lúc: nginx error + access, syslog…). Nhập đường dẫn (có gợi ý file log phổ biến + 12 đường dẫn gần đây của
+server đó), chọn số dòng cuối muốn xem trước (0 – 5000), bấm **Bắt đầu** (hoặc Enter).
+
+- **Màu theo mức**: lỗi đỏ (`[error]`, `fatal`, `Traceback`, HTTP 5xx…), cảnh báo cam (`warn`, `Failed password`, HTTP 4xx…), debug xám.
+  Thông báo của chính `tail` (file bị xoay vòng, thiếu quyền…) và dòng của app (nối lại…) in nghiêng xanh, luôn hiện kể cả khi đang lọc.
+- **Lọc tức thì** (gõ là lọc): chữ thường / **Regex** / phân biệt hoa-thường (**Aa**) / mức (*Cảnh báo trở lên*, *Chỉ lỗi*). Regex sai không làm
+  mất log — ô lọc đỏ lên, thanh trạng thái báo lỗi. Regex bùng nổ backtracking bị ngắt sau 200ms thay vì treo giao diện. `Ctrl+F` focus ô lọc.
+- **Tạm dừng** (log vẫn được nhận, chỉ ngừng cập nhật màn hình để Bố đọc), **Tự cuộn** (tự tắt khi Bố lăn chuột lên/bấm chọn dòng; `End` bật lại).
+- `Ctrl+A` chọn hết, `Ctrl+C` sao chép dòng đã chọn, **Lưu…** ghi các dòng đang hiển thị (đã lọc) ra file.
+- Giữ **20.000 dòng** gần nhất (danh sách ảo nên vẫn mượt). Log tràn nhanh hơn tốc độ vẽ hoặc tạm dừng quá lâu (> 300.000 dòng chờ) thì bỏ dòng
+  *cũ nhất* và hiện bộ đếm "đã bỏ N dòng" trên thanh trạng thái.
+- **Tự nối lại** khi rớt mạng (3s, 3s, 5s, 5s, 10s, 10s, 20s, 30s…, tối đa 40 lần liên tiếp). Các dòng ghi *trong lúc mất kết nối bị thiếu*
+  (app chèn dòng báo rõ điều này). **Không bao giờ thử lại khi lỗi xác thực** (sai mật khẩu/khóa) hay khi chưa từng kết nối được lần nào —
+  thử đăng nhập lặp là cách nhanh nhất để bị fail2ban khóa IP.
+
+**Không để lại tiến trình `tail` mồ côi trên server.** `tail -F` chạy qua SSH không có PTY, khi app đóng hoặc rớt mạng thì `tail` của một file
+log *im lặng* **không bao giờ chết** (chỉ chết khi ghi ra và dính SIGPIPE) — đã đo: chạy `tail -F` trần rồi đóng kết nối, 4 giây sau server vẫn còn
+1 tiến trình `tail`. Mở tab vài chục lần là server tích đầy tiến trình thừa. Vì vậy lệnh gửi lên là `sh -c '… tail -F … & TP=$!; cat >/dev/null;
+kill $TP'`: `cat` giữ stdin của kênh, kênh đóng thì `cat` nhận EOF và kill `tail`. Đã kiểm chứng trên server thật: dừng bình thường, nối lại, đóng tab
+đều không còn `tail` nào.
+
+**Đường dẫn được quote tuyệt đối** (nó nhúng vào lệnh shell): `LogCommand.Quote` + `--` + `~`→`"$HOME"`, từ chối xuống dòng/NUL. Test chạy thật qua
+`sh`: 15 chuỗi độc hại (`$(…)`, backtick, `;`, `'`, `"`, `\`, khoảng trắng…) ra đúng nguyên văn; test tích hợp theo dõi file tên
+`we ird'$(touch PWNED2)`x` — server không chạy lệnh nào. Yêu cầu server có `tail` hỗ trợ `-F` (GNU coreutils và busybox đều có; đã chạy trên
+GNU coreutils 9.1 và busybox).
+
 ### Tab File (2 khung)
 
 1. **Server → Quản lý server**: thêm server (mật khẩu hoặc file private key + passphrase).
@@ -149,10 +178,10 @@ dotnet build -c Release        # → bin/Release/net462/TreSSH.exe
 ### Kiểm thử
 
 ```bash
-# 206 ca: parser terminal + số đo + cảnh báo (đồng hồ giả lập) + tiến trình/kill + lịch sử biểu đồ + cổng SCP an toàn (chạy được trên macOS/Linux, không cần server)
+# 272 ca: parser terminal + số đo + cảnh báo (đồng hồ giả lập) + tiến trình/kill + lịch sử biểu đồ + cổng SCP an toàn + lõi theo dõi log (chạy được trên macOS/Linux, không cần server)
 dotnet run --project winapp.tests
 
-# 65 ca tích hợp với sshd THẬT: terminal (lệnh, màu, tiếng Việt, đổi cỡ cửa sổ, exit) + SFTP + copy 4 chiều + đo CPU/RAM/mạng/đĩa + cảnh báo + liệt kê/dừng tiến trình + SCP an toàn (gồm server độc hại giả)
+# 92 ca tích hợp với sshd THẬT: terminal (lệnh, màu, tiếng Việt, đổi cỡ cửa sổ, exit) + SFTP + copy 4 chiều + đo CPU/RAM/mạng/đĩa + cảnh báo + liệt kê/dừng tiến trình + SCP an toàn (gồm server độc hại giả) + theo dõi log
 docker run -d --name tre-sshd -p 2299:22 alpine:3.20 sh -c "apk add --no-cache openssh openssh-sftp-server bash >/dev/null \
   && ssh-keygen -A >/dev/null && echo 'root:treTest123' | chpasswd \
   && sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin yes/; s/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config \
@@ -190,6 +219,10 @@ CI: [`.github/workflows/windows-csharp.yml`](../.github/workflows/windows-csharp
   `printf "%.0f"` vì `mawk 1.3.3` (Ubuntu 18.04) in số ≥ 2³¹ ra dạng khoa học. Đã chạy script trên busybox awk,
   mawk 1.3.3 và 1.3.4. Số đọc bằng `InvariantCulture` (Windows tiếng Việt dùng dấu phẩy thập phân). Script ghép bằng
   `"\n"` tường minh, không dùng chuỗi nguyên văn nhiều dòng (checkout CRLF trên Windows sẽ làm hỏng script).
+- **Log** (`Logs/`): `LogCore.cs` thuần logic (`LineSplitter` cắt byte → dòng chịu được UTF-8 bị cắt đôi giữa hai gói, ANSI bị cắt giữa chừng,
+  dòng dài; `LogLevels`, `LogFilter`, `LogBuffer` bộ đệm vòng cắt dư 10% để không cắt ở mỗi dòng, `LogCommand`, `LogPathStore`) → `LogSession.cs`
+  (kết nối + tự nối lại, đọc `SshCommand.OutputStream`; vòng đọc đúng dù `Read()` chặn chờ hay trả 0) → `LogPage.cs` (ListView `VirtualMode`,
+  hàng đợi + bộ định thời 100ms để luồng SSH không đụng giao diện).
 - **Biểu đồ** (`Monitor/MetricHistory.cs` thuần logic + vẽ trong `MetricCard`): X là THỜI GIAN thực của từng mẫu chứ không
   phải số thứ tự → đổi chu kỳ giữa chừng trục vẫn đúng. Đoạn đứt = ô NaN hoặc hai mẫu cách nhau > 2,5 × chu kỳ + 1s
   (`IsGap`). Thang dùng bậc nhị phân (1/2/5 × 1024ᵏ) để nhãn khớp `MetricFormat.Bytes` (không ra "1.9M/s").

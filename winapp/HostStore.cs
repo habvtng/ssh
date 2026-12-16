@@ -61,10 +61,14 @@ namespace TreSSH
 
     public static class HostStore
     {
+        /// Chỉ dùng cho chế độ --render-preview/test: ghi đè thư mục dữ liệu để KHÔNG BAO GIỜ đụng vào hosts.json thật của người dùng.
+        public static string DirOverride;
+
         public static string Dir
         {
             get
             {
+                if (DirOverride != null) return DirOverride;
                 return Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TreSSH");
             }

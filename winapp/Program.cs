@@ -113,13 +113,51 @@ namespace TreSSH
                     Save(tv, dir, "3-terminal.png");
                 }
 
-                // 4) Cửa sổ chính (có thể trống nếu TabControl gốc không chụp được qua DrawToBitmap)
-                using (var mf = new MainForm())
+                // 4) Tab theo dõi log
+                using (var lp = new Logs.LogPage("web-prod-01", "preview", null) { Width = 1100, Height = 460 })
                 {
-                    mf.CreateControl();
-                    mf.Width = 1200; mf.Height = 700;
-                    Save(mf, dir, "4-cua-so-chinh.png");
+                    lp.CreateControl();
+                    lp.FeedForTest(
+                        "— bắt đầu theo dõi /var/log/nginx/error.log (web-prod-01) lúc 12:00:01 —",
+                        "2026/01/01 12:00:03 [notice] 1#1: start worker processes",
+                        "10.0.0.5 - - [01/Jan/2026:12:00:04 +0700] \"GET /api/orders HTTP/1.1\" 200 4312 \"-\" \"Mozilla/5.0\"",
+                        "10.0.0.7 - - [01/Jan/2026:12:00:05 +0700] \"GET /api/orders/9981 HTTP/1.1\" 404 162 \"-\" \"curl/8.4\"",
+                        "2026/01/01 12:00:06 [warn] 12#12: *104 upstream response is buffered to a temporary file",
+                        "10.0.0.5 - - [01/Jan/2026:12:00:07 +0700] \"POST /api/pay HTTP/1.1\" 500 91 \"-\" \"Mozilla/5.0\"",
+                        "2026/01/01 12:00:07 [error] 12#12: *105 connect() failed (111: Connection refused) while connecting to upstream",
+                        "2026/01/01 12:00:08 [debug] 12#12: *105 http upstream request: \"/api/pay?\"",
+                        "tail: '/var/log/nginx/error.log' has been replaced;  following new file",
+                        "Tiếng Việt: Đã xử lý đơn hàng #9982 — khách Nguyễn Văn Ánh",
+                        "sshd[881]: Failed password for root from 203.0.113.9 port 51022 ssh2",
+                        "10.0.0.5 - - [01/Jan/2026:12:00:09 +0700] \"GET /health HTTP/1.1\" 200 2 \"-\" \"kube-probe\"");
+                    Save(lp, dir, "4-log.png");
                 }
+
+                // 5) Cửa sổ chính: hiển thị thật (ngoài màn hình) rồi chụp — DrawToBitmap của form CHƯA hiển thị cho ảnh trống.
+                // Ghi đè thư mục dữ liệu sang thư mục tạm để KHÔNG đụng vào hosts.json thật.
+                var tmpData = Path.Combine(Path.GetTempPath(), "tressh-preview-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                Directory.CreateDirectory(tmpData);
+                HostStore.DirOverride = tmpData;
+                try
+                {
+                    HostStore.Save(new System.Collections.Generic.List<HostInfo> {
+                        new HostInfo { Label = "web-prod-01", Host = "10.0.0.12", Username = "root", PasswordEnc = Secret.Protect("x") },
+                        new HostInfo { Label = "db-prod-02", Host = "10.0.0.20", Username = "root", PasswordEnc = Secret.Protect("x") },
+                        new HostInfo { Label = "cache-03", Host = "10.0.0.31", Username = "deploy", PasswordEnc = Secret.Protect("x") } });
+                    using (var mf = new MainForm())
+                    {
+                        mf.StartPosition = FormStartPosition.Manual;
+                        mf.Location = new System.Drawing.Point(-5000, -5000);
+                        mf.ShowInTaskbar = false;
+                        mf.Size = new System.Drawing.Size(1200, 700);
+                        mf.Show();
+                        mf.PreviewOpenLog();
+                        Application.DoEvents();
+                        mf.PerformLayout();
+                        Save(mf, dir, "5-cua-so-chinh.png");
+                    }
+                }
+                finally { HostStore.DirOverride = null; try { Directory.Delete(tmpData, true); } catch { } }
                 return 0;
             }
             catch (Exception ex)
@@ -270,6 +308,61 @@ namespace TreSSH
                 scpOk.Dispose();
                 var ver = typeof(Renci.SshNet.ScpClient).Assembly.GetName().Version;
                 Expect(ver.Major >= 2026, "SSH.NET đã nạp là bản vá >= 2026 (thực tế " + ver + ")");
+
+                // ---- Tab theo dõi log file ----
+                using (var lp = new Logs.LogPage("srv-test", "id-test", null) { Width = 1100, Height = 600 })
+                {
+                    lp.CreateControl();
+                    lp.PerformLayout();
+                    var lv = lp.List;
+                    Expect(lp.ToolbarPanel.Top == 0 && lv.Top >= lp.ToolbarPanel.Bottom - 1 && lv.Bottom <= 600 - 20 && lv.Height > 300,
+                           "log · bố cục: thanh công cụ trên cùng, danh sách ở giữa, chừa thanh trạng thái (" + lv.Top + ".." + lv.Bottom + ")");
+                    Expect(lp.PathBox.Items.Contains("/var/log/syslog") && lp.PathBox.Text.Length > 0, "log · ô đường dẫn có gợi ý file log phổ biến");
+
+                    var many = new System.Collections.Generic.List<string>();
+                    for (int i = 0; i < 1000; i++)
+                        many.Add(i % 50 == 0 ? "2026/01/01 [error] boom " + i : (i % 20 == 0 ? "[warn] slow " + i : (i % 7 == 0 ? "DEBUG cache " + i : "GET /a/" + i + " 200")));
+                    lp.FeedForTest(many.ToArray());
+                    Expect(lp.ViewCount == 1000 && lv.VirtualListSize == 1000, "log · nạp 1000 dòng vào danh sách ảo (" + lv.VirtualListSize + ")");
+                    Func<int, System.Drawing.Color> col = i => lp.ItemAt(i).ForeColor;
+                    Expect(col(0) == System.Drawing.Color.FromArgb(0xB0, 0x20, 0x20), "log · dòng [error] tô đỏ");
+                    Expect(col(20) == System.Drawing.Color.FromArgb(0xB0, 0x60, 0x00), "log · dòng [warn] tô cam");
+                    Expect(col(7) == System.Drawing.Color.FromArgb(0x80, 0x80, 0x88), "log · dòng DEBUG tô xám");
+                    Expect(col(1) != col(0) && col(1) != col(20) && col(1) != col(7), "log · dòng thường không bị tô màu mức");
+                    Expect(lp.ItemAt(0).Text == "2026/01/01 [error] boom 0", "log · nội dung dòng đúng");
+
+                    lp.FeedForTest("tail: cannot open '/x' for reading: No such file or directory");
+                    var sys = lp.ItemAt(lp.ViewCount - 1);
+                    Expect(sys.Font != null && sys.Font.Italic && sys.ForeColor == System.Drawing.Color.FromArgb(0x30, 0x60, 0xA8), "log · thông báo của tail là dòng hệ thống (in nghiêng, màu xanh)");
+
+                    lp.FilterBox.Text = "boom"; lp.ApplyFilterNow();
+                    Expect(lp.ViewCount == 21, "log · lọc 'boom' → 20 dòng + 1 dòng hệ thống luôn hiện (" + lp.ViewCount + ")");
+                    lp.FilterBox.Text = ""; lp.LevelBox.SelectedIndex = 2; lp.ApplyFilterNow();
+                    Expect(lp.ViewCount == 21, "log · mức 'Chỉ lỗi' → chỉ còn dòng lỗi + dòng hệ thống (" + lp.ViewCount + ")");
+                    lp.LevelBox.SelectedIndex = 1; lp.ApplyFilterNow();
+                    // 20 dòng lỗi (i%50==0) + 40 dòng cảnh báo (i%20==0 nhưng không i%50==0: 50 - 10) + 1 dòng hệ thống = 61
+                    Expect(lp.ViewCount == 61, "log · mức 'Cảnh báo trở lên' → 20 lỗi + 40 cảnh báo + 1 dòng hệ thống = 61 (" + lp.ViewCount + ")");
+                    lp.LevelBox.SelectedIndex = 0;
+                    lp.RegexBox.Checked = true; lp.FilterBox.Text = "(oops"; lp.ApplyFilterNow();
+                    Expect(lp.StatusText.Contains("regex sai") && lp.ViewCount == lp.TotalCount, "log · regex sai → báo lỗi trên thanh trạng thái, KHÔNG ẩn hết log");
+                    lp.RegexBox.Checked = false; lp.FilterBox.Text = ""; lp.ApplyFilterNow();
+                    Expect(lp.ViewCount == lp.TotalCount && !lp.StatusText.Contains("regex sai"), "log · xóa bộ lọc → hiện lại đủ, hết báo lỗi");
+
+                    int before = lp.ViewCount;
+                    lp.PauseBox.Checked = true;
+                    lp.FeedForTest("dòng đến lúc tạm dừng");
+                    Expect(lp.ViewCount == before && lp.StatusText.Contains("TẠM DỪNG"), "log · đang tạm dừng: danh sách đứng yên, trạng thái báo rõ");
+                    lp.PauseBox.Checked = false;
+                    Expect(lp.ViewCount == before + 1, "log · bỏ tạm dừng: dòng chờ được nạp ngay (" + (lp.ViewCount - before) + " dòng mới)");
+
+                    Expect(lp.FollowBox.Checked, "log · mặc định tự cuộn theo dòng mới");
+                    lp.UserScrolledUp();
+                    Expect(!lp.FollowBox.Checked, "log · người dùng cuộn lên đọc → tự tắt tự cuộn");
+
+                    lv.SelectedIndices.Add(0); lv.SelectedIndices.Add(1);
+                    var sel = lp.SelectedText();
+                    Expect(sel.Contains("boom 0") && sel.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries).Length == 2, "log · sao chép đúng 2 dòng đang chọn");
+                }
 
                 // ---- Cảnh báo: thẻ đỏ khi có cảnh báo ----
                 Func<bool, int> redBorder = withAlert =>

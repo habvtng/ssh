@@ -29,6 +29,160 @@ namespace TreSSH.Tests
 
         static string Text(TerminalScreen s) { lock (s) return s.GetText(true); }
 
+
+        sealed class LogProbe
+        {
+            readonly object _l = new object();
+            readonly System.Collections.Generic.List<string> _lines = new System.Collections.Generic.List<string>();
+            readonly System.Collections.Generic.List<string> _states = new System.Collections.Generic.List<string>();
+            public LogProbe(TreSSH.Logs.LogSession s)
+            {
+                s.Lines += a => { lock (_l) _lines.AddRange(a); };
+                s.StateChanged += (st, m) => { lock (_l) _states.Add(st.ToString()); };
+            }
+            public string[] Lines { get { lock (_l) return _lines.ToArray(); } }
+            public string[] States { get { lock (_l) return _states.ToArray(); } }
+            public bool Has(string t) { return Lines.Any(x => x.Contains(t)); }
+        }
+
+        /// Kiểm thử theo dõi log trên sshd THẬT. Chạy được trên busybox (Alpine) lẫn GNU coreutils (Debian/Ubuntu).
+        public static int RunLog(Func<ConnectionInfo> ci, string host, int port, string user, string pass)
+        {
+            Console.WriteLine("Tích hợp: theo dõi log file (tail -F qua SSH)");
+            using (var adm = new SshClient(ci()))
+            {
+                adm.Connect();
+                Func<string, string> sh = c => { var r = adm.RunCommand(c); return (r.Result + r.Error).Trim(); };
+                var dir = "/tmp/tre-log-test";
+                sh("rm -rf " + dir + "; mkdir -p " + dir + "; rm -f \"$HOME/PWNED2\" \"$HOME/tre-home.log\"");
+                Func<string> tails = () => sh("for p in /proc/[0-9]*; do [ \"$(cat $p/comm 2>/dev/null)\" = tail ] && echo $p; done | wc -l");
+                Check(tails() == "0", "(điều kiện đầu) server chưa có tiến trình tail nào", tails());
+
+                var f = dir + "/app.log";
+                sh("printf 'l1\\nl2\\nl3\\nl4\\nl5\\n' > " + f);
+
+                // A) n dòng đầu + B) theo dõi dòng mới + UTF-8 + C) xoay vòng file
+                using (var s = new TreSSH.Logs.LogSession(ci(), f, 3, true))
+                {
+                    var pr = new LogProbe(s);
+                    s.Start();
+                    Check(WaitFor(() => pr.Lines.Length >= 3, 8000), "nhận 3 dòng cuối khi bắt đầu", string.Join("|", pr.Lines));
+                    Check(string.Join("|", pr.Lines.Take(3)) == "l3|l4|l5", "đúng 3 dòng cuối, đúng thứ tự (l3|l4|l5)", string.Join("|", pr.Lines));
+                    Check(s.State == TreSSH.Logs.LogState.Running, "trạng thái Running");
+                    sh("echo l6 >> " + f + "; echo 'Tiếng Việt: Hà Nội — đ ư ơ' >> " + f);
+                    Check(WaitFor(() => pr.Has("l6") && pr.Has("Tiếng Việt: Hà Nội — đ ư ơ"), 8000), "dòng mới + tiếng Việt UTF-8 đến nguyên vẹn", string.Join("|", pr.Lines));
+                    sh("mv " + f + " " + f + ".1; echo rotated-line > " + f);
+                    Check(WaitFor(() => pr.Has("rotated-line"), 12000), "xoay vòng log (mv + tạo lại) → vẫn theo dõi file mới (tail -F)", string.Join("|", pr.Lines));
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    s.Stop();
+                    Check(sw.ElapsedMilliseconds < 3000, "Stop() trả về nhanh", sw.ElapsedMilliseconds + "ms");
+                }
+                // G) KHÔNG để lại tiến trình tail mồ côi trên server sau khi dừng
+                Check(WaitFor(() => tails() == "0", 6000), "sau khi dừng: server KHÔNG còn tiến trình tail mồ côi", tails());
+
+                // D) file chưa tồn tại → có thông báo của tail, rồi tự theo dõi khi file xuất hiện
+                var late = dir + "/later.log";
+                using (var s = new TreSSH.Logs.LogSession(ci(), late, 10, true))
+                {
+                    var pr = new LogProbe(s);
+                    s.Start();
+                    Check(WaitFor(() => pr.Lines.Any(l => l.StartsWith("tail: ")), 8000), "file chưa có → nhận thông báo 'tail: …' (không văng)", string.Join("|", pr.Lines));
+                    Check(s.State == TreSSH.Logs.LogState.Running, "vẫn Running khi file chưa có (chờ file xuất hiện)");
+                    sh("echo appeared-later > " + late);
+                    Check(WaitFor(() => pr.Has("appeared-later"), 15000), "file xuất hiện sau → tự theo dõi được", string.Join("|", pr.Lines));
+                }
+
+                // E) burst 50.000 dòng: đủ số, đúng thứ tự, không trùng
+                var burst = dir + "/burst.log";
+                sh("echo start > " + burst);
+                using (var s = new TreSSH.Logs.LogSession(ci(), burst, 0, true))
+                {
+                    var pr = new LogProbe(s);
+                    s.Start();
+                    Check(WaitFor(() => s.State == TreSSH.Logs.LogState.Running, 8000), "sẵn sàng nhận burst");
+                    System.Threading.Thread.Sleep(800);
+                    sh("seq 1 50000 | sed 's/^/line /' >> " + burst);
+                    bool all = WaitFor(() => pr.Lines.Length >= 50000, 40000);
+                    var got = pr.Lines;
+                    Check(all && got.Length == 50000, "burst 50.000 dòng: nhận đủ", got.Length + " dòng");
+                    bool ordered = true; for (int k = 0; k < got.Length && ordered; k++) if (got[k] != "line " + (k + 1)) { ordered = false; Console.WriteLine("       lệch ở #" + k + ": " + got[k]); }
+                    Check(ordered, "đúng thứ tự, không trùng, không mất dòng nào");
+                }
+
+                // F) tên file độc hại không được thực thi gì; ~ được bung đúng
+                var evilDir = dir + "/we ird'$(touch PWNED2)`x";
+                var q = TreSSH.Logs.LogCommand.Quote(evilDir);
+                sh("mkdir -p " + q + " && echo first > " + q + "/\"a b.log\"");
+                using (var s = new TreSSH.Logs.LogSession(ci(), evilDir + "/a b.log", 10, true))
+                {
+                    var pr = new LogProbe(s);
+                    s.Start();
+                    Check(WaitFor(() => pr.Has("first"), 8000), "đường dẫn có khoảng trắng/nháy/$()/backtick vẫn theo dõi được", string.Join("|", pr.Lines));
+                }
+                Check(sh("test -e \"$HOME/PWNED2\" && echo YES || echo NO") == "NO", "đường dẫn độc hại KHÔNG làm server chạy lệnh");
+                sh("echo from-home > \"$HOME/tre-home.log\"");
+                using (var s = new TreSSH.Logs.LogSession(ci(), "~/tre-home.log", 5, true))
+                {
+                    var pr = new LogProbe(s);
+                    s.Start();
+                    Check(WaitFor(() => pr.Has("from-home"), 8000), "đường dẫn ~/… được bung thành thư mục home", string.Join("|", pr.Lines));
+                }
+                sh("rm -f \"$HOME/tre-home.log\"");
+
+                // H) rớt kết nối giữa chừng → tự nối lại, rồi tiếp tục nhận dòng mới
+                var live = dir + "/live.log";
+                sh("echo boot > " + live);
+                using (var s = new TreSSH.Logs.LogSession(ci(), live, 0, true))
+                {
+                    var pr = new LogProbe(s);
+                    s.Start();
+                    Check(WaitFor(() => s.State == TreSSH.Logs.LogState.Running, 8000), "phiên chạy");
+                    System.Threading.Thread.Sleep(600);
+                    // Giết tiến trình phiên SSH phía server (cha của sh -c, cha của tail) → kênh bị đóng đột ngột
+                    sh("for p in /proc/[0-9]*; do if [ \"$(cat $p/comm 2>/dev/null)\" = tail ]; then S=$(awk '{print $4}' /proc/${p#/proc/}/stat); SS=$(awk '{print $4}' /proc/$S/stat); kill $SS; fi; done");
+                    Check(WaitFor(() => pr.States.Contains("Reconnecting"), 10000), "rớt kết nối → chuyển sang Reconnecting", string.Join(",", pr.States));
+                    Check(WaitFor(() => pr.States.Count(t => t == "Running") >= 2, 25000), "tự nối lại thành công → Running lần 2", string.Join(",", pr.States));
+                    sh("echo after-reconnect >> " + live);
+                    Check(WaitFor(() => pr.Has("after-reconnect"), 10000), "sau khi nối lại vẫn nhận dòng mới", string.Join("|", pr.Lines));
+                }
+                Check(WaitFor(() => tails() == "0", 6000), "sau nối lại rồi dừng: không còn tail mồ côi", tails());
+
+                // I/J) Sai mật khẩu / server không tới được → DỪNG ngay, không thử lại lặp
+                var badCi = new ConnectionInfo(host, port, user, new PasswordAuthenticationMethod(user, "sai-mat-khau"));
+                using (var s = new TreSSH.Logs.LogSession(badCi, f, 10, true))
+                {
+                    var pr = new LogProbe(s);
+                    s.Start();
+                    Check(WaitFor(() => s.State == TreSSH.Logs.LogState.Failed, 15000), "sai mật khẩu → Failed", string.Join(",", pr.States));
+                    System.Threading.Thread.Sleep(4000);
+                    Check(!pr.States.Contains("Reconnecting") && pr.States.Count(t => t == "Connecting") == 1, "sai mật khẩu: KHÔNG thử lại (tránh bị fail2ban khóa)", string.Join(",", pr.States));
+                }
+                var downCi = new ConnectionInfo("127.0.0.1", 1, user, new PasswordAuthenticationMethod(user, pass));
+                using (var s = new TreSSH.Logs.LogSession(downCi, f, 10, true))
+                {
+                    var pr = new LogProbe(s);
+                    s.Start();
+                    Check(WaitFor(() => s.State == TreSSH.Logs.LogState.Failed, 10000) && !pr.States.Contains("Reconnecting"), "server không tới được lần đầu → Failed, không lặp", string.Join(",", pr.States));
+                }
+
+                // K) thiếu quyền đọc → nhận thông báo của tail (user thường 'bob' có sẵn từ phần trước, nếu có)
+                if (sh("id bob >/dev/null 2>&1 && echo YES || echo NO") == "YES")
+                {
+                    sh("echo secret > " + dir + "/secret.log; chmod 600 " + dir + "/secret.log; chmod 755 " + dir);
+                    var bobCi = new ConnectionInfo(host, port, "bob", new PasswordAuthenticationMethod("bob", "BobTest456"));
+                    using (var s = new TreSSH.Logs.LogSession(bobCi, dir + "/secret.log", 5, true))
+                    {
+                        var pr = new LogProbe(s);
+                        s.Start();
+                        Check(WaitFor(() => pr.Lines.Any(l => l.Contains("ermission denied")), 10000), "file không đủ quyền → thông báo 'Permission denied' hiện ra, không văng", string.Join("|", pr.Lines));
+                    }
+                }
+                Check(WaitFor(() => tails() == "0", 8000), "kết thúc: server sạch tiến trình tail", tails());
+                sh("rm -rf " + dir);
+            }
+            return _fail;
+        }
+
         public static int Run(string[] a)
         {
             string host = a[1]; int port = int.Parse(a[2]); string user = a[3], pass = a[4], root = a[5];
@@ -330,6 +484,8 @@ namespace TreSSH.Tests
                 Check(sh("head -c 4 /usr/bin/scp | od -c | head -1").Contains("E   L   F"), "đã khôi phục scp thật của server sau bài thử");
                 sh("rm -rf " + root + "/scp_*");
             }
+
+            RunLog(ci, host, port, user, pass);
 
             Console.WriteLine(_fail == 0 ? "\nTÍCH HỢP: TẤT CẢ ĐẠT" : "\nTÍCH HỢP: " + _fail + " HỎNG");
             return _fail == 0 ? 0 : 1;

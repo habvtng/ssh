@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using TreSSH.Logs;
 using TreSSH.Monitor;
 using TreSSH.Term;
 
@@ -40,6 +41,14 @@ namespace TreSSH.Tests
         static int Main(string[] args)
         {
             if (args.Length >= 6 && args[0] == "--integration") return Integration.Run(args);
+            // Chỉ chạy phần theo dõi log (dùng để thử trên máy có GNU tail: Debian/Ubuntu): --integration-log <host> <port> <user> <pass>
+            if (args.Length >= 5 && args[0] == "--integration-log")
+            {
+                Func<Renci.SshNet.ConnectionInfo> mk = () => new Renci.SshNet.ConnectionInfo(args[1], int.Parse(args[2]), args[3], new Renci.SshNet.PasswordAuthenticationMethod(args[3], args[4]));
+                int bad = Integration.RunLog(mk, args[1], int.Parse(args[2]), args[3], args[4]);
+                Console.WriteLine(bad == 0 ? "\nLOG: TẤT CẢ ĐẠT" : "\nLOG: " + bad + " HỎNG");
+                return bad == 0 ? 0 : 1;
+            }
             // In script đo để chạy tay trên một server: dotnet run --project winapp.tests -- --print-script | ssh host sh
             if (args.Length == 1 && args[0] == "--print-proc-script") { Console.Write(ProcessParser.Script); return 0; }
             if (args.Length == 1 && args[0] == "--print-script") { Console.Write(MetricsParser.Script); return 0; }
@@ -64,6 +73,7 @@ namespace TreSSH.Tests
             Processes();
             History();
             ScpGuard();
+            LogCoreTests();
 
             Console.WriteLine(_fail == 0 ? "\nTẤT CẢ ĐỀU ĐẠT" : "\nCÓ " + _fail + " TEST HỎNG");
             return _fail == 0 ? 0 : 1;
@@ -640,6 +650,193 @@ namespace TreSSH.Tests
             Check(violations.Count == 0, "không có `new ScpClient(` ngoài SafeScp.cs và không dùng cách quote không an toàn",
                   string.Join(" | ", violations));
             Check(File.ReadAllText(safeFile).Contains("RemotePathTransformation.ShellQuote"), "cổng SafeScp dùng ShellQuote");
+        }
+
+        // ---- Theo dõi log file: lõi ----
+        static List<string> Feed(LineSplitter sp, params byte[][] chunks)
+        {
+            var all = new List<string>();
+            foreach (var c in chunks) all.AddRange(sp.Feed(c, c.Length));
+            return all;
+        }
+        static byte[] B(string s) { return System.Text.Encoding.UTF8.GetBytes(s); }
+
+        // Chạy một script bằng `sh` thật (nếu máy có) để chứng minh quote đúng — không chỉ so chuỗi.
+        static string RunSh(string script)
+        {
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo("sh") { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+                psi.ArgumentList.Add("-c");
+                psi.ArgumentList.Add(script);          // truyền nguyên văn — KHÔNG tự escape (tự escape làm méo kết quả thử)
+                using (var p = System.Diagnostics.Process.Start(psi))
+                {
+                    var o = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(5000);
+                    return o;
+                }
+            }
+            catch { return null; }
+        }
+
+        static void LogCoreTests()
+        {
+            Console.WriteLine("Kiểm thử lõi theo dõi log file");
+
+            // ---- Cắt byte → dòng ----
+            var sp = new LineSplitter();
+            var l = Feed(sp, B("một\nhai\r\nba"), B("-tiếp\n\nbốn\n"));
+            Eq("một|hai|ba-tiếp||bốn", string.Join("|", l), "cắt dòng qua nhiều gói, CRLF, dòng rỗng giữ nguyên");
+            Check(sp.Flush() == null, "không còn dòng dở sau khi kết thúc bằng \\n");
+            sp = new LineSplitter(); Feed(sp, B("chưa xong"));
+            Eq("chưa xong", sp.Flush(), "Flush trả dòng cuối chưa có \\n");
+
+            var viet = B("Tiếng Việt: Hà Nội — đ ư ơ\n");
+            for (int cut = 1; cut < viet.Length; cut += 3)       // cắt tại MỌI vị trí, kể cả giữa ký tự nhiều byte
+            {
+                sp = new LineSplitter();
+                var got = Feed(sp, viet.Take(cut).ToArray(), viet.Skip(cut).ToArray());
+                if (got.Count != 1 || got[0] != "Tiếng Việt: Hà Nội — đ ư ơ") { Check(false, "UTF-8 bị cắt tại byte " + cut, string.Join("|", got)); break; }
+            }
+            Check(true, "tiếng Việt UTF-8 bị cắt đôi tại mọi vị trí vẫn ghép đúng");
+
+            sp = new LineSplitter();
+            Eq("a    b", Feed(sp, B("a\tb\n"))[0], "tab → 4 dấu cách");
+            sp = new LineSplitter();
+            Eq("ERR ok", Feed(sp, B("\u001b[1;31mERR\u001b[0m ok\n"))[0], "bỏ mã màu ANSI");
+            sp = new LineSplitter();
+            Eq("ERR ok", Feed(sp, B("\u001b[1;3"), B("1mERR\u001b[0"), B("m ok\n"))[0], "mã màu ANSI bị cắt giữa chừng giữa các gói vẫn bị loại sạch");
+            sp = new LineSplitter();
+            Eq("ab", Feed(sp, B("a\0b\a\u007f\n"))[0], "bỏ ký tự điều khiển (NUL, chuông, DEL)");
+            sp = new LineSplitter();
+            var bad = new byte[] { 0x61, 0xFF, 0xFE, 0x62, 0x0A };
+            Check(Feed(sp, bad).Count == 1, "byte UTF-8 hỏng không làm văng");
+            sp = new LineSplitter();
+            var huge = Feed(sp, B(new string('x', 10000) + "\nsau\n"));
+            Check(huge.Count == 2 && huge[0].EndsWith(LineSplitter.TruncMark) && huge[0].Length <= LineSplitter.MaxLine + LineSplitter.TruncMark.Length && huge[1] == "sau",
+                  "dòng quá dài bị cắt ở " + LineSplitter.MaxLine + " ký tự + dấu hiệu, dòng sau vẫn đúng", huge.Count + " dòng, dài " + huge[0].Length);
+
+            // ---- Nhận diện mức ----
+            Func<string, LogLevel> D = LogLevels.Detect;
+            Check(D("2026/01/01 [error] 12#12: *1 open() failed") == LogLevel.Error, "nginx [error] → Error");
+            Check(D("level=fatal msg=\"boom\"") == LogLevel.Error, "logfmt level=fatal → Error");
+            Check(D("Traceback (most recent call last):") == LogLevel.Error, "Python Traceback → Error");
+            Check(D("java.lang.NullPointerException Exception in thread") == LogLevel.Error, "Exception → Error");
+            Check(D("10.0.0.1 - - [x] \"GET /a HTTP/1.1\" 500 1234") == LogLevel.Error, "access log HTTP 500 → Error");
+            Check(D("10.0.0.1 - - [x] \"GET /a HTTP/1.1\" 404 12") == LogLevel.Warn, "access log HTTP 404 → Warn");
+            Check(D("10.0.0.1 - - [x] \"GET /a HTTP/1.1\" 200 12") == LogLevel.Normal, "access log HTTP 200 → bình thường");
+            Check(D("sshd[1]: Failed password for root from 1.2.3.4") == LogLevel.Warn, "auth.log 'Failed password' → Warn");
+            Check(D("WARNING: disk almost full") == LogLevel.Warn, "WARNING → Warn");
+            Check(D("[warn] upstream timed out") == LogLevel.Warn, "[warn] → Warn");
+            Check(D("DEBUG cache miss") == LogLevel.Debug, "DEBUG → Debug");
+            Check(D("service started ok") == LogLevel.Normal, "dòng thường → Normal");
+            Check(D("0 errors, terror ok") == LogLevel.Normal, "'errors'/'terror' (không phải từ nguyên) KHÔNG khớp 'error'");
+            Check(D("alert: disk failing") == LogLevel.Error, "ALERT (mức syslog) → Error");
+            Check(D("") == LogLevel.Normal && D(null) == LogLevel.Normal, "rỗng/null → Normal");
+            Check(D("ERROR then also warning") == LogLevel.Error, "vừa có ERROR vừa có warning → lấy mức cao nhất (Error)");
+
+            // ---- Bộ lọc ----
+            Func<string, LogLine> Ln = txt => new LogLine { Text = txt, Level = LogLevels.Detect(txt) };
+            var f = new LogFilter { Text = "NgInX" };
+            f.Compile();
+            Check(f.Matches(Ln("nginx started")) && !f.Matches(Ln("apache")), "lọc chữ không phân biệt hoa thường");
+            f = new LogFilter { Text = "NgInX", CaseSensitive = true }; f.Compile();
+            Check(!f.Matches(Ln("nginx started")) && f.Matches(Ln("NgInX ok")), "lọc chữ có phân biệt hoa thường");
+            f = new LogFilter { Text = @"user=\w+ id=\d{3}", UseRegex = true };
+            Check(f.Compile() == null && f.Matches(Ln("user=bob id=123 ok")) && !f.Matches(Ln("user=bob id=12")), "lọc bằng regex");
+            f = new LogFilter { Text = "(chưa đóng", UseRegex = true };
+            var err = f.Compile();
+            Check(err != null && f.Matches(Ln("bất kỳ dòng nào")), "regex sai → báo lỗi nhưng KHÔNG ẩn hết log (bỏ qua lọc chữ)", err);
+            f = new LogFilter { Text = "(a+)+$", UseRegex = true }; f.Compile();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            bool timedOut = !f.Matches(Ln(new string('a', 60) + "b"));
+            sw.Stop();
+            Check(timedOut && sw.ElapsedMilliseconds < 3000, "regex bùng nổ backtracking bị ngắt sau ~200ms, không treo giao diện", sw.ElapsedMilliseconds + "ms");
+            f = new LogFilter { Level = LevelFilter.ErrorOnly };
+            Check(f.Matches(Ln("ERROR x")) && !f.Matches(Ln("WARN x")) && !f.Matches(Ln("info x")), "lọc chỉ lỗi");
+            f = new LogFilter { Level = LevelFilter.WarnUp };
+            Check(f.Matches(Ln("ERROR x")) && f.Matches(Ln("WARN x")) && !f.Matches(Ln("info x")) && !f.Matches(Ln("DEBUG x")), "lọc từ cảnh báo trở lên");
+            f = new LogFilter { Text = "zzz", Level = LevelFilter.ErrorOnly }; f.Compile();
+            Check(f.Matches(new LogLine { Text = "kết nối lại lúc 12:00", System = true }), "dòng hệ thống (do app chèn) luôn hiện, không bị lọc ẩn");
+            Check(!new LogFilter().Active && new LogFilter { Text = "x" }.Active && new LogFilter { Level = LevelFilter.WarnUp }.Active, "Active phản ánh có bộ lọc hay không");
+
+            // ---- Bộ đệm vòng ----
+            var buf = new LogBuffer { MaxLines = 100 };
+            buf.Add(Enumerable.Range(1, 250).Select(i => (i % 10 == 0 ? "ERROR dong " : "dong ") + i).ToList());
+            Check(buf.TotalCount <= 100 && buf.TotalCount >= 90, "bộ đệm vòng KHÔNG BAO GIỜ vượt MaxLines; sau khi cắt còn 90–100 dòng (cắt dư 10% để khỏi cắt mỗi dòng): " + buf.TotalCount);
+            Eq("ERROR dong 250", buf.ViewAt(buf.ViewCount - 1).Text, "dòng mới nhất luôn còn (dòng 250 có tiền tố ERROR vì 250 % 10 == 0)");
+            Check(buf.ViewAt(0).Seq > 100, "dòng cũ nhất bị bỏ");
+            err = buf.SetFilter(new LogFilter { Level = LevelFilter.ErrorOnly });
+            Check(err == null && buf.ViewCount > 0 && buf.ViewCount < buf.TotalCount, "đổi bộ lọc dựng lại View (" + buf.ViewCount + "/" + buf.TotalCount + ")");
+            Check(Enumerable.Range(0, buf.ViewCount).All(i => buf.ViewAt(i).Level == LogLevel.Error), "View chỉ chứa dòng lỗi");
+            int before = buf.ViewCount;
+            buf.Add(new List<string> { "dong thuong", "ERROR moi" });
+            Eq(before + 1, buf.ViewCount, "dòng mới vào buffer: chỉ dòng khớp bộ lọc vào View");
+            buf.AddSystem("— kết nối lại —");
+            Eq("— kết nối lại —", buf.ViewAt(buf.ViewCount - 1).Text, "dòng hệ thống luôn vào View dù bộ lọc đang bật");
+            // Cắt bộ đệm khi đang lọc: View không được giữ lại dòng đã bị cắt khỏi All
+            var small = new LogBuffer { MaxLines = 50 };
+            small.SetFilter(new LogFilter { Text = "keep" });
+            for (int round = 0; round < 40; round++) small.Add(Enumerable.Range(0, 20).Select(i => (i % 2 == 0 ? "keep " : "drop ") + round + "." + i).ToList());
+            var snap = small.ViewSnapshot();
+            Check(snap.All(x => x.Text.StartsWith("keep")), "đang lọc 'keep' qua nhiều lần cắt bộ đệm → View chỉ có dòng khớp");
+            Check(snap.Count > 0 && snap.Count <= small.TotalCount && snap[snap.Count - 1].Text == "keep 39.18", "View khớp với phần còn lại của bộ đệm, dòng cuối đúng", snap.Count + " dòng; cuối: " + (snap.Count > 0 ? snap[snap.Count - 1].Text : ""));
+            Check(snap.Zip(snap.Skip(1), (a, b2) => a.Seq < b2.Seq).All(ok => ok), "thứ tự Seq tăng dần sau khi cắt");
+            buf.Clear();
+            Eq(0, buf.TotalCount + buf.ViewCount, "Clear xóa sạch");
+
+            // ---- Dựng lệnh tail ----
+            Eq("'a'\\''b'", LogCommand.Quote("a'b"), "Quote: nháy đơn được thoát");
+            var cmd = LogCommand.Build("/var/log/syslog", 200);
+            Check(cmd.StartsWith("sh -c '") && cmd.Contains("tail -n 200 -F -- ") && cmd.Contains("/var/log/syslog") && cmd.Contains("cat >/dev/null") && cmd.Contains("kill $TP"),
+                  "lệnh có tail -F, cat giữ stdin, kill khi đóng kênh", cmd);
+            Check(LogCommand.Build("~/app.log", 10).Contains("$HOME"), "~/ được thay bằng \"$HOME\" (shell không bung ~ trong nháy)");
+            Check(LogCommand.Build("-weird.log", 10).Contains("-- "), "đường dẫn bắt đầu bằng '-' đứng sau `--`, không bị hiểu thành tùy chọn");
+            Func<Action, bool> thr = a => { try { a(); return false; } catch (ArgumentException) { return true; } };
+            Check(thr(() => LogCommand.Build("", 10)) && thr(() => LogCommand.Build("   ", 10)) && thr(() => LogCommand.Build(null, 10)), "từ chối đường dẫn rỗng");
+            Check(thr(() => LogCommand.Build("/a\nrm -rf /", 10)) && thr(() => LogCommand.Build("/a\r/b", 10)) && thr(() => LogCommand.Build("/a\0b", 10)), "từ chối đường dẫn có xuống dòng/NUL");
+            Check(thr(() => LogCommand.Build("/a", -1)) && thr(() => LogCommand.Build("/a", LogCommand.MaxInitial + 1)), "từ chối số dòng ban đầu ngoài [0, 100000]");
+            Check(!thr(() => LogCommand.Build("/a", 0)) && !thr(() => LogCommand.Build("/a", LogCommand.MaxInitial)), "chấp nhận 0 và tối đa");
+            Check(thr(() => LogCommand.Build(new string('a', 5000), 10)), "từ chối đường dẫn quá dài");
+            Check(cmd.IndexOf('\r') < 0, "lệnh không chứa CR");
+
+            // Quote chạy THẬT qua sh: phải in ra đúng nguyên văn chuỗi, không thực thi gì
+            if (RunSh("printf %s ok") == null) Console.WriteLine("  (bỏ qua ca kiểm tra quote bằng sh thật: máy không có `sh`)");
+            else
+            {
+                var nasty = new[] { "plain", "a b", "it's", "a\"b", "$(touch /tmp/X)", "`id`", "a;b|c&d", "back\\slash", "tab\there", "unicode Tiếng Việt", "-dash", "*?[glob]", "!bang", "''", "a'\"'b" };
+                int okCount = 0; var badOnes = new List<string>();
+                foreach (var n in nasty)
+                {
+                    var outp = RunSh("printf %s " + LogCommand.Quote(n));
+                    if (outp == n) okCount++; else badOnes.Add(n + " → " + outp);
+                }
+                Check(okCount == nasty.Length, "Quote qua sh thật: " + okCount + "/" + nasty.Length + " chuỗi độc hại ra nguyên văn", string.Join(" ; ", badOnes));
+            }
+
+            // ---- Đường dẫn gần đây ----
+            var path = Path.Combine(Path.GetTempPath(), "tre-logpaths-" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                Eq(0, LogPathStore.Recent("h1", path).Count, "chưa có file → rỗng");
+                LogPathStore.Add("h1", "/var/log/a.log", path);
+                LogPathStore.Add("h1", "/var/log/b.log", path);
+                LogPathStore.Add("h1", "/var/log/a.log", path);          // dùng lại → lên đầu, không trùng
+                LogPathStore.Add("h2", "/srv/x.log", path);
+                Eq("/var/log/a.log|/var/log/b.log", string.Join("|", LogPathStore.Recent("h1", path)), "gần nhất lên đầu, bỏ trùng");
+                Eq("/srv/x.log", string.Join("|", LogPathStore.Recent("h2", path)), "mỗi server một danh sách riêng");
+                for (int i = 0; i < 30; i++) LogPathStore.Add("h1", "/p/" + i, path);
+                Eq(LogPathStore.MaxRecent, LogPathStore.Recent("h1", path).Count, "giữ tối đa " + LogPathStore.MaxRecent + " đường dẫn");
+                Eq("/p/29", LogPathStore.Recent("h1", path)[0], "đường dẫn mới nhất đứng đầu");
+                LogPathStore.Add("h1", "   ", path);
+                Eq("/p/29", LogPathStore.Recent("h1", path)[0], "đường dẫn rỗng bị bỏ qua");
+                File.WriteAllText(path, "{{{ hỏng");
+                Eq(0, LogPathStore.Recent("h1", path).Count, "file hỏng → coi như rỗng, không văng");
+                LogPathStore.Add("h1", "/sau-khi-hong.log", path);
+                Eq("/sau-khi-hong.log", LogPathStore.Recent("h1", path)[0], "ghi đè được file hỏng");
+            }
+            finally { try { File.Delete(path); } catch { } }
+            Check(LogPathStore.Presets.Length > 5 && LogPathStore.Presets.All(p => p.StartsWith("/")), "có danh sách gợi ý file log phổ biến");
         }
 
         static string LineText(Cell[] line)

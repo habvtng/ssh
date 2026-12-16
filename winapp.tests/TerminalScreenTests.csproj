@@ -25,6 +25,8 @@
     <Compile Include="../winapp/Monitor/AlertEngine.cs" />
     <Compile Include="../winapp/Monitor/ProcessInfo.cs" />
     <Compile Include="../winapp/Monitor/MetricHistory.cs" />
+    <Compile Include="../winapp/Logs/LogCore.cs" />
+    <Compile Include="../winapp/Logs/LogSession.cs" />
     <Compile Include="../winapp/Scp/SafeScp.cs" />
     <Compile Include="../winapp/Monitor/ProcessClient.cs" />
     <Compile Include="../winapp/FileSources.cs" />

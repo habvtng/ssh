@@ -1,7 +1,7 @@
 # Build app WinForms (C#, .NET Framework 4.6.2): không WebView2, không UCRT. Windows 10 1607+/Server 2016+ có sẵn .NET 4.6.2;
 # Windows 8/Server 2012 phải cài thêm .NET Framework 4.6.2. (Trước đây net45 — xem winapp/TreSSH.Win.csproj vì sao nâng lên.)
 # Kết quả: MỘT file TreSSH.exe (DLL phụ thuộc nhúng sẵn bên trong).
-# CI còn chạy: test parser + --selftest (vẽ terminal và thẻ giám sát ra bitmap, kiểm màu pixel, bố cục tab Giám sát/Tiến trình, sắp xếp–lọc–nút dừng, biểu đồ lịch sử, bảng mã phím) + xuất ảnh PNG giao diện thật làm artifact tre-ssh-previews.
+# CI còn chạy: test parser + --selftest (vẽ terminal và thẻ giám sát ra bitmap, kiểm màu pixel, bố cục tab Giám sát/Tiến trình/Log, sắp xếp–lọc–nút dừng, biểu đồ lịch sử, bảng mã phím) + xuất ảnh PNG giao diện thật làm artifact tre-ssh-previews.
 name: Windows C#
 
 on:
@@ -22,7 +22,7 @@ jobs:
       - name: Build
         run: dotnet build winapp/TreSSH.Win.csproj -c Release
 
-      # 206 ca: parser VT100/xterm (màu, cuộn, alt screen, UTF-8 tách gói, resize…) + phân tích số đo + bộ máy cảnh báo + tiến trình/kill + lịch sử biểu đồ + cổng SCP an toàn.
+      # 272 ca: parser VT100/xterm (màu, cuộn, alt screen, UTF-8 tách gói, resize…) + phân tích số đo + bộ máy cảnh báo + tiến trình/kill + lịch sử biểu đồ + cổng SCP an toàn + lõi theo dõi log.
       - name: Test lõi terminal
         run: dotnet run --project winapp.tests -c Release
 

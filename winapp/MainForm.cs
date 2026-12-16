@@ -8,6 +8,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using TreSSH.Logs;
 using TreSSH.Monitor;
 using TreSSH.Term;
 
@@ -43,6 +44,7 @@ namespace TreSSH
                 new ToolStripMenuItem("Mở terminal", null, (s, e) => OpenTerminalForSelected()),
                 new ToolStripMenuItem("Giám sát CPU / RAM", null, (s, e) => OpenMonitor()),
                 new ToolStripMenuItem("Tiến trình của server đã chọn", null, (s, e) => OpenProcessesForSelected()),
+                new ToolStripMenuItem("Theo dõi log file của server đã chọn", null, (s, e) => OpenLogForSelected()),
                 new ToolStripMenuItem("Quản lý server…", null, (s, e) => ManageHosts()),
                 new ToolStripSeparator(),
                 new ToolStripMenuItem("Thoát", null, (s, e) => Close()) });
@@ -55,16 +57,18 @@ namespace TreSSH
             var side = new Panel { Dock = DockStyle.Fill };
             var head = new Label { Text = "SERVER", Dock = DockStyle.Top, Height = 26, Padding = new Padding(8, 6, 0, 0),
                                    Font = new Font(Font, FontStyle.Bold), ForeColor = SystemColors.GrayText };
-            var sideBtns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 70, Padding = new Padding(4) };
+            var sideBtns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 104, Padding = new Padding(4) };
             var btnOpen = new Button { Text = "Terminal", AutoSize = true };
             var btnMon = new Button { Text = "Giám sát", AutoSize = true };
             var btnProc = new Button { Text = "Tiến trình", AutoSize = true };
+            var btnLog = new Button { Text = "Log file", AutoSize = true };
             var btnMgr = new Button { Text = "Quản lý…", AutoSize = true };
             btnOpen.Click += (s, e) => OpenTerminalForSelected();
             btnMon.Click += (s, e) => OpenMonitor();
             btnProc.Click += (s, e) => OpenProcessesForSelected();
+            btnLog.Click += (s, e) => OpenLogForSelected();
             btnMgr.Click += (s, e) => ManageHosts();
-            sideBtns.Controls.AddRange(new Control[] { btnOpen, btnMon, btnProc, btnMgr });
+            sideBtns.Controls.AddRange(new Control[] { btnOpen, btnMon, btnProc, btnLog, btnMgr });
             _serverList.DoubleClick += (s, e) => OpenTerminalForSelected();
             _serverList.MouseDown += (s, e) =>
             {
@@ -76,6 +80,7 @@ namespace TreSSH
                 var m = new ContextMenuStrip();
                 m.Items.Add("Mở terminal", null, (a, b) => OpenTerminalForSelected());
                 m.Items.Add("Xem tiến trình", null, (a, b) => OpenProcessesForSelected());
+                m.Items.Add("Theo dõi log file", null, (a, b) => OpenLogForSelected());
                 m.Show(_serverList, e.Location);
             };
             _serverList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { OpenTerminalForSelected(); e.Handled = true; } };
@@ -180,6 +185,43 @@ namespace TreSSH
             _tabs.TabPages.Add(page);
             _tabs.SelectedTab = page;
             _status.Text = "Đã mở danh sách tiến trình của " + h.Display;
+        }
+
+        /// Cho --render-preview: mở tab log của server đầu tiên (không kết nối cho tới khi bấm Bắt đầu).
+        internal void PreviewOpenLog()
+        {
+            if (_serverList.Items.Count == 0) return;
+            _serverList.SelectedIndex = 0;
+            OpenLogForSelected();
+        }
+
+        // ---------- Theo dõi log file ----------
+
+        void OpenLogForSelected()
+        {
+            var h = _serverList.SelectedItem as HostInfo;
+            if (h == null)
+            {
+                _status.Text = _hosts.Count == 0 ? "Chưa có server — thêm ở Server → Quản lý server." : "Chọn một server ở thanh bên trước.";
+                return;
+            }
+            OpenLog(h);
+        }
+
+        void OpenLog(HostInfo h)
+        {
+            // Mỗi lần mở là một tab mới: theo dõi nhiều file (nginx error + access, syslog…) cùng lúc.
+            Renci.SshNet.ConnectionInfo ci;
+            try { ci = SshAuth.Build(h); }
+            catch (Exception ex) { MessageBox.Show("Không dựng được thông tin đăng nhập: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+
+            var page = new TabPage("📜 Log — " + h.Display) { Padding = new Padding(0) };
+            var view = new LogPage(h.Display, h.Id, ci);
+            page.Controls.Add(view);
+            _tabs.TabPages.Add(page);
+            _tabs.SelectedTab = page;
+            view.PathBox.Focus();
+            _status.Text = "Nhập đường dẫn file log rồi bấm Bắt đầu (Enter)";
         }
 
         // ---------- Thông báo cảnh báo (khay hệ thống) ----------
