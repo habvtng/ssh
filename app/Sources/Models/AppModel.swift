@@ -9,6 +9,7 @@ final class AppModel {
     var hosts: [Host] = []
     var keys: [SSHKey] = []
     let ssh = SSHManager()
+    let terminals = TerminalStore()
 
     init() { load() }
 
@@ -33,6 +34,7 @@ final class AppModel {
         saveHosts()
     }
     func delete(host: Host) {
+        terminals.closeAll(hostId: host.id)
         hosts.removeAll { $0.id == host.id }
         Keychain.delete("host-pw-\(host.id)")
         Task { await ssh.disconnect(host.id) }

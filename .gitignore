@@ -8,3 +8,4 @@
 /winapp/obj
 /winapp.tests/bin
 /winapp.tests/obj
+/app/.build-test

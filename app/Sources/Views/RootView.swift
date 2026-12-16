@@ -101,7 +101,6 @@ struct WideRootView: View {
     @AppStorage("tressh.selectedHost") private var savedHost = ""
     @State private var selection: NavSection = .terminal
     @State private var hostId: UUID?
-    @State private var openedTerminals: [UUID] = []
     @State private var metricsOpened = false
     @State private var hostSheet: HostSheetItem?
     @State private var deleting: Host?
@@ -137,10 +136,14 @@ struct WideRootView: View {
             #endif
         }
         .environment(\.wideLayout, true)
-        .onAppear { restoreHost(); track() }
+        .onAppear { restoreHost(); track(); ensureSession() }
         .onChange(of: model.hosts.map(\.id)) { _, _ in restoreHost(); track() }
-        .onChange(of: selection) { _, _ in track() }
-        .onChange(of: hostId) { _, new in if let new { savedHost = new.uuidString }; track() }
+        .onChange(of: selection) { _, _ in track(); ensureSession() }
+        .onChange(of: hostId) { _, new in if let new { savedHost = new.uuidString }; track(); ensureSession() }
+        // Chọn tab phiên của server khác → cột máy chủ nhảy theo.
+        .onChange(of: model.terminals.selectedID) { _, _ in
+            if selection == .terminal, let s = store.selected, s.hostId != hostId { hostId = s.hostId }
+        }
         .sheet(item: $hostSheet) { HostEditView(host: $0.host) }
         .confirmationDialog(deleting.map { "Xóa server \"\(name($0))\"?" } ?? "", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { h in
             Button("Xóa", role: .destructive) { model.delete(host: h); deleting = nil }
@@ -155,11 +158,24 @@ struct WideRootView: View {
         if let id = UUID(uuidString: savedHost), model.hosts.contains(where: { $0.id == id }) { hostId = id; return }
         hostId = model.hosts.first?.id
     }
-    /// Ghi nhận mục/máy chủ đã mở để giữ sống đúng phần cần giữ.
+    /// Ghi nhận mục đã mở để giữ sống Metrics.
     private func track() {
         if selection == .metrics { metricsOpened = true }
-        if selection == .terminal, let id = hostId, !openedTerminals.contains(id) { openedTerminals.append(id) }
-        openedTerminals.removeAll { id in !model.hosts.contains(where: { $0.id == id }) }
+    }
+
+    private var store: TerminalStore { model.terminals }
+
+    /// Vào mục Terminal / đổi máy chủ: chưa có phiên nào tới máy chủ đó thì mở phiên đầu; có rồi thì chọn phiên gần nhất.
+    /// (Không gọi sau khi đóng phiên — đóng hết phiên thì để trống chứ không tự mở lại.)
+    private func ensureSession() {
+        guard selection == .terminal, let h = selectedHost else { return }
+        let mine = store.sessions(for: h.id)
+        if mine.isEmpty { openSession(h) }
+        else if store.selected?.hostId != h.id, let last = mine.last { store.select(last) }
+    }
+
+    private func openSession(_ h: Host) {
+        store.open(host: h, config: model.config(for: h), manager: model.ssh)
     }
 
     // MARK: Cột chọn máy chủ
@@ -205,17 +221,7 @@ struct WideRootView: View {
 
     private var detail: some View {
         ZStack {
-            // Terminal: mỗi máy chủ đã mở giữ một phiên sống, ẩn đi khi đang ở mục khác.
-            ForEach(openedTerminals, id: \.self) { id in
-                if let h = model.host(id: id) {
-                    let active = selection == .terminal && hostId == id
-                    TerminalScreenView(config: model.config(for: h), manager: model.ssh)
-                        .id(h.id)
-                        .opacity(active ? 1 : 0)
-                        .allowsHitTesting(active)
-                        .zIndex(active ? 1 : 0)
-                }
-            }
+            if selection == .terminal { terminalPane.background(.background).zIndex(2) }
             if metricsOpened {
                 let active = selection == .metrics
                 MetricsListView()
@@ -227,8 +233,30 @@ struct WideRootView: View {
             if selection != .terminal && selection != .metrics {
                 other.background(.background).zIndex(2)
             }
-            if selection == .terminal && selectedHost == nil { noHost.zIndex(2) }
         }
+    }
+
+    /// Terminal: thanh tab MỌI phiên (mọi server) + phiên đang chọn. Phiên sống trong store nên rời mục này không mất phiên.
+    private var terminalPane: some View {
+        VStack(spacing: 0) {
+            TerminalTabBar(store: store, sessions: store.sessions, canOpen: selectedHost != nil) { hid in
+                if let h = model.host(id: hid ?? hostId) { openSession(h) }
+            }
+            Divider()
+            if let s = store.selected {
+                TerminalSessionHost(session: s).id(s.id)
+            } else {
+                ContentUnavailableView {
+                    Label("Chưa có phiên terminal", systemImage: "terminal")
+                } description: {
+                    Text(selectedHost == nil ? "Chọn một máy chủ ở cột bên trái." : "Bấm ＋ (⌘T) để mở phiên mới tới \(selectedHost.map(name) ?? "").")
+                } actions: {
+                    if let h = selectedHost { Button("Mở phiên mới") { openSession(h) } }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     @ViewBuilder private var other: some View {
@@ -286,6 +314,10 @@ struct HostPickerList: View {
                                 Text(host.label.isEmpty ? host.host : host.label).fontWeight(.medium)
                                 Text("\(host.username)@\(host.host):\(host.port)")
                                     .font(.caption).foregroundStyle(.secondary)
+                                if action == .terminal {
+                                    let n = model.terminals.sessions(for: host.id).count
+                                    if n > 0 { Label("\(n) phiên đang mở", systemImage: "terminal").font(.caption2).foregroundStyle(.green) }
+                                }
                             }
                         }
                         .contextMenu {
@@ -323,15 +355,41 @@ struct HostPickerList: View {
     }
 }
 
-// Terminal cho một host.
+// Terminal cho một host (iPhone / cửa sổ hẹp): thanh tab các phiên của host này. Phiên sống trong store nên quay lại danh sách
+// host KHÔNG đóng phiên — muốn ngắt thì bấm × trên tab.
 struct TerminalHostView: View {
     @Environment(AppModel.self) private var model
     let host: Host
+    private var store: TerminalStore { model.terminals }
+    private var mine: [TerminalSession] { store.sessions(for: host.id) }
+    private var current: TerminalSession? {
+        if let s = store.selected, s.hostId == host.id { return s }
+        return mine.last
+    }
+    private func open() { store.open(host: host, config: model.config(for: host), manager: model.ssh) }
+
     var body: some View {
-        TerminalScreenView(config: model.config(for: host), manager: model.ssh)
-            .navigationTitle(host.label.isEmpty ? host.host : host.label)
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
+        VStack(spacing: 0) {
+            TerminalTabBar(store: store, sessions: mine, canOpen: true) { _ in open() }
+            Divider()
+            if let s = current {
+                TerminalSessionHost(session: s).id(s.id)
+            } else {
+                ContentUnavailableView {
+                    Label("Chưa có phiên terminal", systemImage: "terminal")
+                } actions: {
+                    Button("Mở phiên mới") { open() }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .navigationTitle(host.label.isEmpty ? host.host : host.label)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .onAppear {
+            if mine.isEmpty { open() } else if let c = current { store.select(c) }
+        }
     }
 }
