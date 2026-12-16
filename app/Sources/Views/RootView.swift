@@ -3,7 +3,7 @@
 import SwiftUI
 
 enum NavSection: String, CaseIterable, Identifiable {
-    case terminal, metrics, processes, logs, docker, sftp, dual, servers, keys
+    case terminal, metrics, processes, logs, docker, sftp, dual, servers, keys, settings
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -16,6 +16,7 @@ enum NavSection: String, CaseIterable, Identifiable {
         case .dual: return "2 Server"
         case .servers: return "Server"
         case .keys: return "Khóa SSH"
+        case .settings: return "Cài đặt"
         }
     }
     var icon: String {
@@ -29,16 +30,17 @@ enum NavSection: String, CaseIterable, Identifiable {
         case .dual: return "rectangle.split.2x1"
         case .servers: return "server.rack"
         case .keys: return "key"
+        case .settings: return "gearshape"
         }
     }
     /// Các mục công cụ (nhóm trên) và các mục quản lý (nhóm dưới) của thanh bên.
     static let tools: [NavSection] = [.terminal, .metrics, .processes, .logs, .docker, .sftp, .dual]
-    static let manage: [NavSection] = [.servers, .keys]
+    static let manage: [NavSection] = [.servers, .keys, .settings]
     /// Mục làm việc trên MỘT máy chủ đang chọn (macOS hiện cột chọn máy chủ cạnh thanh điều hướng).
     var needsHost: Bool {
         switch self {
         case .terminal, .processes, .logs, .docker, .sftp: return true
-        case .metrics, .dual, .servers, .keys: return false
+        case .metrics, .dual, .servers, .keys, .settings: return false
         }
     }
 }
@@ -86,6 +88,8 @@ struct RootView: View {
                     .tabItem { Label("Log", systemImage: NavSection.logs.icon) }
                 NavigationStack { DualPaneView() }
                     .tabItem { Label("2 Server", systemImage: NavSection.dual.icon) }
+                NavigationStack { SettingsView() }
+                    .tabItem { Label("Cài đặt", systemImage: NavSection.settings.icon) }
             }
         }
         #endif
@@ -268,6 +272,7 @@ struct WideRootView: View {
         case .dual: stacked { DualPaneView() }
         case .servers: stacked { ServerListView() }
         case .keys: stacked { KeysView() }
+        case .settings: stacked { SettingsView() }
         case .terminal, .metrics: EmptyView()
         }
     }

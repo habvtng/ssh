@@ -56,6 +56,9 @@ final class TerminalStore {
 
     func select(_ s: TerminalSession) { selectedID = s.id }
 
+    /// Đổi bảng màu cho MỌI phiên đang mở (phiên mới tự lấy theme đã lưu khi tạo).
+    func applyTheme(_ t: TerminalTheme) { for s in sessions { s.controller.apply(theme: t) } }
+
     /// Đóng (kill) một phiên: ngắt kênh PTY trên server rồi bỏ khỏi danh sách; chọn phiên lân cận (ưu tiên cùng server).
     func close(_ s: TerminalSession) {
         guard let i = sessions.firstIndex(where: { $0.id == s.id }) else { return }

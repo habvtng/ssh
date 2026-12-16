@@ -36,6 +36,8 @@
 		AE8C1C02CE996DB2ADC8742F /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD0C73B367FD785DE632C3BF /* App.swift */; };
 		B4ABEF2FEC0A2257D36DAB4E /* ServerListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 696146EBEC757F77A454133F /* ServerListView.swift */; };
 		B7574D2FC46143385C28E52A /* HostEditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E8BFA243DDE28E5EAB58FD3 /* HostEditView.swift */; };
+		C3D35A6DA1BAE58A251006E5 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FA51E734E8F96E61799F14D /* SettingsView.swift */; };
+		CD6153B391903D15AD93EE25 /* Themes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F393F60C891AC13E367449 /* Themes.swift */; };
 		D6C2CDC95E008EA061F786B1 /* FileBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01B4690B2E83046917EE421C /* FileBrowser.swift */; };
 		FFB2DFE49A03815170D9807C /* CodeEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F642405F497293A96F823B14 /* CodeEditor.swift */; };
 /* End PBXBuildFile section */
@@ -57,6 +59,8 @@
 		774FCD92F4D6C80879098B44 /* KeysView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeysView.swift; sourceTree = "<group>"; };
 		81F1EC4EFCE612410BACCF90 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		91FBD6C7F2BF325FA03A7613 /* DockerSafety.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockerSafety.swift; sourceTree = "<group>"; };
+		9FA51E734E8F96E61799F14D /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		A1F393F60C891AC13E367449 /* Themes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Themes.swift; sourceTree = "<group>"; };
 		A5BB9B99D5770E1613124AF6 /* LogTailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogTailView.swift; sourceTree = "<group>"; };
 		A65F51F1600C65BE8886B36B /* LocalFS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalFS.swift; sourceTree = "<group>"; };
 		B37AC5BE490F3734E88CB493 /* TerminalTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalTabs.swift; sourceTree = "<group>"; };
@@ -99,6 +103,7 @@
 				30D7FB45E62283512D9C009F /* MetricsMonitor.swift */,
 				D5351F05E689A4CB87C031D4 /* Models.swift */,
 				D75B6172C981CD329830DA0C /* ProcessCore.swift */,
+				A1F393F60C891AC13E367449 /* Themes.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -165,6 +170,7 @@
 				F336CFAE39803A543D77AF20 /* ProcessesView.swift */,
 				81F1EC4EFCE612410BACCF90 /* RootView.swift */,
 				696146EBEC757F77A454133F /* ServerListView.swift */,
+				9FA51E734E8F96E61799F14D /* SettingsView.swift */,
 				B37AC5BE490F3734E88CB493 /* TerminalTabs.swift */,
 			);
 			path = Views;
@@ -274,8 +280,10 @@
 				169D7F43E83887DDBDDD84C4 /* SSHManager.swift in Sources */,
 				75F6B4C30DFE90D6AA3258E5 /* SSHTerminalView.swift in Sources */,
 				B4ABEF2FEC0A2257D36DAB4E /* ServerListView.swift in Sources */,
+				C3D35A6DA1BAE58A251006E5 /* SettingsView.swift in Sources */,
 				4BD2A25B0E265EB7785C5342 /* TerminalSessions.swift in Sources */,
 				5F12D6003091EF166A3C71BE /* TerminalTabs.swift in Sources */,
+				CD6153B391903D15AD93EE25 /* Themes.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

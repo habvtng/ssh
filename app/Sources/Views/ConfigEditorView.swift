@@ -23,6 +23,8 @@ struct ConfigEditorPane: View {
     @AppStorage("tressh.editor.fontSize") private var fontSize = 15.0
     #endif
     @AppStorage("tressh.editor.wrap") private var wrap = true
+    @AppStorage(ThemeKeys.syntax) private var syntaxID = SyntaxTheme.defaultID
+    @Environment(\.colorScheme) private var scheme
     @State private var maskSecrets = false
     @State private var issues: [ConfigIssue] = []
     @State private var cursor = CursorInfo()
@@ -41,7 +43,8 @@ struct ConfigEditorPane: View {
             toolStrip
             Divider()
             CodeEditor(text: $text, loadID: loadID,
-                       style: CodeEditorStyle(format: format, indentUnit: indentUnit, fontSize: CGFloat(fontSize), wrap: wrap, maskSecrets: maskSecrets, highlight: !big),
+                       style: CodeEditorStyle(format: format, indentUnit: indentUnit, fontSize: CGFloat(fontSize), wrap: wrap, maskSecrets: maskSecrets, highlight: !big,
+                                              syntax: SyntaxTheme.find(syntaxID), dark: scheme == .dark),
                        issues: issues, jump: jump, onCursor: { cursor = $0 })
             Divider()
             statusBar

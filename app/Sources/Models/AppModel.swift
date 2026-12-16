@@ -11,7 +11,25 @@ final class AppModel {
     let ssh = SSHManager()
     let terminals = TerminalStore()
 
-    init() { load() }
+    // Giao diện (lưu UserDefaults; @AppStorage trong view đọc cùng khóa nên tự cập nhật).
+    private(set) var appearance: AppearanceMode = .system
+    private(set) var terminalThemeID = TerminalTheme.defaultID
+    private(set) var syntaxThemeID = SyntaxTheme.defaultID
+    func setAppearance(_ m: AppearanceMode) { appearance = m; UserDefaults.standard.set(m.rawValue, forKey: ThemeKeys.appearance) }
+    func setTerminalTheme(_ id: String) {
+        terminalThemeID = id
+        UserDefaults.standard.set(id, forKey: ThemeKeys.terminal)
+        terminals.applyTheme(TerminalTheme.find(id))
+    }
+    func setSyntaxTheme(_ id: String) { syntaxThemeID = id; UserDefaults.standard.set(id, forKey: ThemeKeys.syntax) }
+
+    init() {
+        load()
+        let d = UserDefaults.standard
+        appearance = AppearanceMode(rawValue: d.string(forKey: ThemeKeys.appearance) ?? "") ?? .system
+        terminalThemeID = TerminalTheme.find(d.string(forKey: ThemeKeys.terminal) ?? "").id
+        syntaxThemeID = SyntaxTheme.find(d.string(forKey: ThemeKeys.syntax) ?? "").id
+    }
 
     private func load() {
         if let d = UserDefaults.standard.data(forKey: "hosts"),

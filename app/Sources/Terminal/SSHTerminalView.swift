@@ -9,10 +9,17 @@ import NIOSSH
 #if os(macOS)
 import AppKit
 typealias PlatformTermFont = NSFont
+typealias PlatformTermColor = NSColor
 #else
 import UIKit
 typealias PlatformTermFont = UIFont
+typealias PlatformTermColor = UIColor
 #endif
+
+private func platformColor(_ hex: UInt32) -> PlatformTermColor {
+    let c = ColorMath.rgb(hex)
+    return PlatformTermColor(red: c.r, green: c.g, blue: c.b, alpha: 1)
+}
 
 // Bộ điều khiển: nối phím gõ của TerminalView → PTY stdin, và PTY stdout → màn hình.
 final class SSHTerminalController: NSObject, TerminalViewDelegate {
@@ -40,7 +47,35 @@ final class SSHTerminalController: NSObject, TerminalViewDelegate {
         self.terminalView = TerminalView(frame: .init(x: 0, y: 0, width: 600, height: 400), font: font)
         super.init()
         terminalView.terminalDelegate = self
+        defaultLook = (terminalView.nativeForegroundColor, terminalView.nativeBackgroundColor, terminalView.caretColor, terminalView.selectedTextBackgroundColor)
+        apply(theme: TerminalTheme.find(UserDefaults.standard.string(forKey: ThemeKeys.terminal) ?? TerminalTheme.defaultID))
         start()
+    }
+
+    /// Màu mặc định thật của TerminalView lúc tạo (để chọn lại theme "Mặc định" thì về đúng như cũ).
+    private var defaultLook: (fg: PlatformTermColor, bg: PlatformTermColor, caret: PlatformTermColor, sel: PlatformTermColor)?
+
+    /// Đổi bảng màu terminal (16 màu ANSI + nền + chữ + con trỏ + vùng chọn) ngay lập tức, giữ nguyên nội dung và phiên.
+    func apply(theme t: TerminalTheme) {
+        let tv = terminalView
+        func term(_ hex: UInt32) -> SwiftTerm.Color {
+            let c = ColorMath.rgb(hex)
+            return SwiftTerm.Color(red: UInt16((c.r * 255).rounded()) * 257, green: UInt16((c.g * 255).rounded()) * 257, blue: UInt16((c.b * 255).rounded()) * 257)
+        }
+        tv.installColors(t.ansi.map(term))
+        if t.id == TerminalTheme.defaultID, let d = defaultLook {
+            tv.nativeForegroundColor = d.fg; tv.nativeBackgroundColor = d.bg; tv.caretColor = d.caret; tv.selectedTextBackgroundColor = d.sel
+        } else {
+            tv.nativeForegroundColor = platformColor(t.foreground)
+            tv.nativeBackgroundColor = platformColor(t.background)
+            tv.caretColor = platformColor(t.cursor)
+            tv.selectedTextBackgroundColor = platformColor(t.selection).withAlphaComponent(0.85)
+        }
+        #if os(macOS)
+        tv.needsDisplay = true
+        #else
+        tv.setNeedsDisplay()
+        #endif
     }
 
     private func setState(_ new: State, gen: Int) async {

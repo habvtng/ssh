@@ -14,12 +14,22 @@ struct CodeEditorStyle: Equatable {
     var wrap: Bool
     var maskSecrets: Bool
     var highlight: Bool
+    var syntax: SyntaxTheme = SyntaxTheme.all[0]
+    var dark = false
 }
 
 #if os(macOS)
 import AppKit
 
-private func tokenColor(_ k: TokenKind) -> NSColor {
+private func tokenColor(_ k: TokenKind, _ st: CodeEditorStyle) -> NSColor {
+    if let m = st.syntax.colors(dark: st.dark), let hex = m[k] {
+        let c = ColorMath.rgb(hex)
+        return NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1)
+    }
+    return systemTokenColor(k)
+}
+
+private func systemTokenColor(_ k: TokenKind) -> NSColor {
     switch k {
     case .comment: return .secondaryLabelColor
     case .key: return .systemTeal
@@ -320,7 +330,7 @@ struct CodeEditor: NSViewRepresentable {
                             storage.addAttributes([.foregroundColor: NSColor.clear, .backgroundColor: NSColor.tertiaryLabelColor.withAlphaComponent(0.35)], range: t.range)
                         }
                     } else {
-                        storage.addAttribute(.foregroundColor, value: tokenColor(t.kind), range: t.range)
+                        storage.addAttribute(.foregroundColor, value: tokenColor(t.kind, st), range: t.range)
                     }
                 }
             }
@@ -345,7 +355,15 @@ struct CodeEditor: NSViewRepresentable {
 #else
 import UIKit
 
-private func tokenColor(_ k: TokenKind) -> UIColor {
+private func tokenColor(_ k: TokenKind, _ st: CodeEditorStyle) -> UIColor {
+    if let m = st.syntax.colors(dark: st.dark), let hex = m[k] {
+        let c = ColorMath.rgb(hex)
+        return UIColor(red: c.r, green: c.g, blue: c.b, alpha: 1)
+    }
+    return systemTokenColor(k)
+}
+
+private func systemTokenColor(_ k: TokenKind) -> UIColor {
     switch k {
     case .comment: return .secondaryLabel
     case .key: return .systemTeal
@@ -512,7 +530,7 @@ struct CodeEditor: UIViewRepresentable {
                             storage.addAttributes([.foregroundColor: UIColor.clear, .backgroundColor: UIColor.tertiaryLabel.withAlphaComponent(0.35)], range: t.range)
                         }
                     } else {
-                        storage.addAttribute(.foregroundColor, value: tokenColor(t.kind), range: t.range)
+                        storage.addAttribute(.foregroundColor, value: tokenColor(t.kind, st), range: t.range)
                     }
                 }
             }
