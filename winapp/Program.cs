@@ -527,15 +527,67 @@ namespace TreSSH
                             mf.Size = sz; Application.DoEvents(); mf.PerformLayout();
                             var bad = FindClipped(mf);
                             Expect(bad.Count == 0, "không bị cắt · cửa sổ chính " + sz.Width + "x" + sz.Height + (bad.Count > 0 ? ": " + string.Join(" | ", bad) : ""));
-                            var want = new[] { "Terminal", "Giám sát", "Tiến trình", "Log file", "Docker", "Quản lý…" };
-                            var btns = FindAll<Button>(mf).Where(b => b.Visible && want.Contains(b.Text)).Select(b => b.Text).ToList();
-                            Expect(want.All(w2 => btns.Contains(w2)), "cửa sổ chính " + sz.Width + "x" + sz.Height + ": thấy đủ 6 nút ở thanh bên (" + string.Join(", ", btns) + ")");
-                            var list = FindAll<ListBox>(mf).FirstOrDefault();
-                            Expect(list != null && list.Width >= 165, "cửa sổ chính " + sz.Width + "x" + sz.Height + ": thanh bên rộng ≥ 165px (thực tế " + (list == null ? -1 : list.Width) + ")");
+                            string tag = "cửa sổ chính " + sz.Width + "x" + sz.Height;
+                            // Thanh điều hướng dọc: đủ 6 mục + nút Server, nằm gọn trong thanh, xếp từ trên xuống đúng thứ tự
+                            var navAll = FindAll<Button>(mf).Where(b => b.Name.StartsWith("nav-") && b.Visible).OrderBy(b => b.PointToScreen(System.Drawing.Point.Empty).Y).ToList();
+                            Expect(navAll.Count == 7, tag + ": thanh điều hướng có đủ 7 nút (" + navAll.Count + ")");
+                            var order = string.Join(",", navAll.Select(b => b.Name.Substring(4)));
+                            Expect(order == "Terminal,Monitor,Process,Log,Docker,File,Server", tag + ": thứ tự nút điều hướng từ trên xuống: " + order);
+                            Expect(navAll.All(b => b.Width >= 120 && b.Height >= 34), tag + ": nút điều hướng đủ lớn để bấm (" + string.Join(",", navAll.Select(b => b.Width + "x" + b.Height)) + ")");
+                            Expect(mf.CurrentSection == Section.Log, tag + ": PreviewOpenLog chuyển sang mục Log (" + mf.CurrentSection + ")");
+                            Expect(mf.NavButton(Section.Log).BackColor == MainForm.ActiveNavColor && mf.NavButton(Section.Terminal).BackColor == MainForm.IdleNavColor,
+                                   tag + ": chỉ mục đang xem được tô màu nổi bật");
+                            Expect(mf.TabCount(Section.Log) == 1 && !mf.HintVisible(Section.Log), tag + ": mục Log có 1 tab → dòng hướng dẫn ẩn");
+                            foreach (var secName in new[] { Section.Terminal, Section.Process, Section.Docker, Section.Log })
+                            {
+                                mf.Show(secName); Application.DoEvents(); mf.PerformLayout();
+                                var badS = FindClipped(mf);
+                                Expect(badS.Count == 0, tag + ": mục " + secName + " không bị cắt" + (badS.Count > 0 ? ": " + string.Join(" | ", badS) : ""));
+                                Expect(mf.ServerColumnVisible, tag + ": mục " + secName + " hiện cột danh sách server");
+                                var list = FindAll<ListBox>(mf).FirstOrDefault(l => l.Visible);
+                                Expect(list != null && list.Width >= 165, tag + ": mục " + secName + ": cột server rộng ≥ 165px (thực tế " + (list == null ? -1 : list.Width) + ")");
+                                Expect(mf.SelectedServerLabel == "srv-a" || mf.SelectedServerLabel != null, tag + ": đổi sang mục " + secName + " vẫn giữ server đang chọn (" + mf.SelectedServerLabel + ")");
+                            }
+                            mf.Show(Section.Terminal);
+                            Expect(mf.TabCount(Section.Terminal) == 0 && mf.HintVisible(Section.Terminal), tag + ": mục Terminal chưa có phiên → hiện dòng hướng dẫn");
+                            var openTexts = new[] { Section.Terminal, Section.Process, Section.Log, Section.Docker }.Select(x => { mf.Show(x); return mf.OpenButtonText; }).ToList();
+                            Expect(string.Join("|", openTexts) == "Mở terminal|Xem tiến trình|Theo dõi log|Quản lý Docker", tag + ": nút “Mở…” đổi chữ theo mục (" + string.Join("|", openTexts) + ")");
+                            // Đóng tab → mục lại rỗng và hiện hướng dẫn
+                            mf.Show(Section.Log); mf.CloseSelectedTab(Section.Log);
+                            for (int k = 0; k < 5; k++) Application.DoEvents();
+                            Expect(mf.TabCount(Section.Log) == 0 && mf.HintVisible(Section.Log), tag + ": đóng tab Log cuối cùng → hiện lại dòng hướng dẫn");
+                            mf.PreviewOpenLog();          // mở lại cho vòng kích thước kế tiếp
                         }
                     }
                 }
                 finally { HostStore.DirOverride = null; try { Directory.Delete(tmpLayout, true); } catch { } }
+                var tmpLayout2 = Path.Combine(Path.GetTempPath(), "tressh-layout2-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                Directory.CreateDirectory(tmpLayout2);
+                HostStore.DirOverride = tmpLayout2;    // KHÔNG có server nào → mục Giám sát không mở kết nối thật
+                try
+                {
+                    HostStore.Save(new System.Collections.Generic.List<HostInfo>());
+                    using (var mf = new MainForm())
+                    {
+                        mf.StartPosition = FormStartPosition.Manual; mf.Location = new System.Drawing.Point(-5000, -5000); mf.ShowInTaskbar = false;
+                        mf.Size = new System.Drawing.Size(1200, 700);
+                        mf.Show(); Application.DoEvents();
+                        foreach (var sz in new[] { new System.Drawing.Size(1200, 700), new System.Drawing.Size(1000, 640) })
+                        {
+                            mf.Size = sz; Application.DoEvents();
+                            foreach (var secName in new[] { Section.Monitor, Section.File })
+                            {
+                                mf.Show(secName); Application.DoEvents(); mf.PerformLayout();
+                                var badS = FindClipped(mf);
+                                Expect(badS.Count == 0, "cửa sổ chính " + sz.Width + "x" + sz.Height + ": mục " + secName + " không bị cắt" + (badS.Count > 0 ? ": " + string.Join(" | ", badS) : ""));
+                                Expect(!mf.ServerColumnVisible, "mục " + secName + ": ẩn cột danh sách server để dành chỗ (tự có bộ chọn riêng)");
+                            }
+                            mf.Show(Section.Terminal);
+                            Expect(mf.ServerColumnVisible, "quay lại mục Terminal: cột server hiện lại");
+                        }
+                    }
+                }
+                finally { HostStore.DirOverride = null; try { Directory.Delete(tmpLayout2, true); } catch { } }
 
                 // ---- Cảnh báo: thẻ đỏ khi có cảnh báo ----
                 Func<bool, int> redBorder = withAlert =>

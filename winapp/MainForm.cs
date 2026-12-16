@@ -1,6 +1,8 @@
-// Cửa sổ chính kiểu NeoServer: thanh bên danh sách server + các tab bên phải.
-//   - Tab "File": 2 khung duyệt file cạnh nhau (máy này / server), kéo–thả copy đủ 4 chiều.
-//   - Mỗi lần mở server là một tab terminal SSH mới (nhấp đúp tên server ở thanh bên).
+// Cửa sổ chính kiểu NeoServer: thanh điều hướng dọc bên trái (Terminal / Giám sát / Tiến trình / Log / Docker / File / Server),
+// cột danh sách server, và vùng nội dung. MỖI MỤC là một khu riêng có thanh tab của nó (nhiều phiên terminal, nhiều tab log…).
+//   - Chọn server ở cột giữa rồi chuyển mục: server đang chọn được giữ nguyên.
+//   - Nhấp đúp server (hoặc nút "Mở…" dưới cột) = mở phiên của MỤC ĐANG XEM.
+//   - Giám sát chạy nền sau lần mở đầu tiên: sang mục khác thì vẫn đo và vẫn báo cảnh báo.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -15,20 +17,53 @@ using TreSSH.Term;
 
 namespace TreSSH
 {
+    public enum Section { Terminal, Monitor, Process, Log, Docker, File }
+
     public class MainForm : Form
     {
+        // Một mục của thanh điều hướng: vùng nội dung + (nếu là mục nhiều phiên) thanh tab riêng.
+        class SectionView
+        {
+            public Panel Root;
+            public TabControl Tabs;         // null với Giám sát / File
+            public Label Hint;              // dòng hướng dẫn khi chưa có tab nào
+            public bool NeedsServer;        // có hiện cột danh sách server không
+            public string OpenText;         // chữ của nút "Mở…" dưới cột server
+            public string NavText;
+        }
+
+        static readonly Color NavBack = Color.FromArgb(0x2B, 0x2D, 0x33), NavHover = Color.FromArgb(0x3B, 0x3E, 0x47), NavActive = Color.FromArgb(0x2F, 0x6F, 0xE0);
+
         readonly PaneControl _left = new PaneControl();
         readonly PaneControl _right = new PaneControl();
         readonly ToolStripStatusLabel _status = new ToolStripStatusLabel("Sẵn sàng");
         readonly ToolStripProgressBar _progress = new ToolStripProgressBar { Visible = false, Width = 180 };
         readonly ListBox _serverList = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, BorderStyle = BorderStyle.None };
-        readonly TabControl _tabs = new TabControl { Dock = DockStyle.Fill };
+        readonly Dictionary<Section, SectionView> _sec = new Dictionary<Section, SectionView>();
+        readonly Dictionary<Section, Button> _nav = new Dictionary<Section, Button>();
+        readonly Button _btnOpen = new Button { Dock = DockStyle.Bottom, Height = 34, Text = "Mở terminal" };
         List<HostInfo> _hosts;
         SplitContainer _outer, _fileSplit;
         MonitorPage _monitor;
         NotifyIcon _tray;
-        TabPage _monitorTab;
         CancellationTokenSource _cts;
+        Section _current = Section.Terminal;
+
+        // Cho selftest CI
+        internal Section CurrentSection { get { return _current; } }
+        internal bool ServerColumnVisible { get { return _outer != null && !_outer.Panel1Collapsed; } }
+        internal string OpenButtonText { get { return _btnOpen.Text; } }
+        internal int TabCount(Section s) { return _sec[s].Tabs == null ? 0 : _sec[s].Tabs.TabCount; }
+        internal bool HintVisible(Section s) { return _sec[s].Hint != null && _sec[s].Hint.Visible; }
+        internal IList<Button> NavButtons { get { return _nav.Values.ToList(); } }
+        internal Button NavButton(Section s) { return _nav[s]; }
+        internal void Show(Section s) { ShowSection(s); }
+        internal void CloseSelectedTab(Section s) { var t = _sec[s].Tabs; if (t != null) CloseTab(t.SelectedTab); }
+        internal static Color ActiveNavColor { get { return NavActive; } }
+        internal static Color IdleNavColor { get { return NavBack; } }
+        internal string SelectedServerLabel { get { var h = _serverList.SelectedItem as HostInfo; return h == null ? null : h.Display; } }
+        internal void SelectServer(int i) { _serverList.SelectedIndex = i; }
+        internal Control ServerListControl { get { return _serverList; } }
 
         public MainForm()
         {
@@ -52,29 +87,63 @@ namespace TreSSH
                 new ToolStripSeparator(),
                 new ToolStripMenuItem("Thoát", null, (s, e) => Close()) });
             var mTab = new ToolStripMenuItem("&Tab");
-            mTab.DropDownItems.Add(new ToolStripMenuItem("Đóng tab hiện tại", null, (s, e) => CloseTab(_tabs.SelectedTab)));
+            mTab.DropDownItems.Add(new ToolStripMenuItem("Đóng tab hiện tại", null, (s, e) => { var t = _sec[_current].Tabs; if (t != null) CloseTab(t.SelectedTab); }));
             var mHelp = new ToolStripMenuItem("&Trợ giúp", null, (s, e) => ShowHelp());
             menu.Items.AddRange(new ToolStripItem[] { mServer, mTab, mHelp });
 
-            // ----- Thanh bên: danh sách server -----
+            // ----- Các mục -----
+            BuildSection(Section.Terminal, "⌨  Terminal", "Mở terminal", true,
+                "Chưa có phiên terminal nào.\r\n\r\nChọn một server ở cột bên trái rồi nhấp đúp (hoặc bấm “Mở terminal”).");
+            BuildSection(Section.Monitor, "📊  Giám sát", null, false, null);
+            BuildSection(Section.Process, "⚙  Tiến trình", "Xem tiến trình", true,
+                "Chưa mở danh sách tiến trình nào.\r\n\r\nChọn một server rồi nhấp đúp để xem tiến trình và dừng tiến trình.");
+            BuildSection(Section.Log, "📜  Log file", "Theo dõi log", true,
+                "Chưa theo dõi log nào.\r\n\r\nChọn một server rồi nhấp đúp, nhập đường dẫn file log và bấm Bắt đầu.");
+            BuildSection(Section.Docker, "🐳  Docker", "Quản lý Docker", true,
+                "Chưa mở Docker của server nào.\r\n\r\nChọn một server rồi nhấp đúp để quản lý container, image, volume, network.");
+            BuildSection(Section.File, "📁  File", null, false, null);
+
+            // ----- Mục File: 2 khung + nút copy -----
+            var split = new SplitContainer { Dock = DockStyle.Fill, SplitterDistance = 440 };
+            split.Panel1.Controls.Add(_left);
+            split.Panel2.Controls.Add(_right);
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 36, Padding = new Padding(6, 4, 6, 4) };
+            var toRight = new Button { Text = "Copy  →", AutoSize = true };
+            var toLeft = new Button { Text = "←  Copy", AutoSize = true };
+            var cancel = new Button { Text = "Dừng", AutoSize = true, Enabled = false };
+            toRight.Click += async (s, e) => await CopySelection(_left, _right, cancel);
+            toLeft.Click += async (s, e) => await CopySelection(_right, _left, cancel);
+            cancel.Click += (s, e) => { if (_cts != null) _cts.Cancel(); };
+            bar.Controls.AddRange(new Control[] { toRight, toLeft, cancel });
+            _sec[Section.File].Root.Controls.Add(split);
+            _sec[Section.File].Root.Controls.Add(bar);
+            _fileSplit = split;
+
+            // ----- Thanh điều hướng dọc -----
+            var rail = new Panel { Dock = DockStyle.Left, Width = 140, BackColor = NavBack };
+            var order = new[] { Section.Terminal, Section.Monitor, Section.Process, Section.Log, Section.Docker, Section.File };
+            // Add theo thứ tự ngược vì Dock.Top xếp control thêm SAU lên trên.
+            var serverBtn = MakeNavButton("🖥  Server", null);
+            serverBtn.Name = "nav-Server";
+            serverBtn.Dock = DockStyle.Bottom;
+            serverBtn.Click += (s, e) => ManageHosts();
+            rail.Controls.Add(serverBtn);
+            foreach (var sc in order.Reverse())
+            {
+                var sectionCopy = sc;
+                var b = MakeNavButton(_sec[sc].NavText, null);
+                b.Name = "nav-" + sc;
+                b.Click += (s, e) => ShowSection(sectionCopy);
+                _nav[sc] = b;
+                rail.Controls.Add(b);
+            }
+
+            // ----- Cột danh sách server -----
             var side = new Panel { Dock = DockStyle.Fill };
             var head = new Label { Text = "SERVER", Dock = DockStyle.Top, Height = 26, Padding = new Padding(8, 6, 0, 0),
                                    Font = new Font(Font, FontStyle.Bold), ForeColor = SystemColors.GrayText };
-            var sideBtns = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Padding = new Padding(4) };
-            var btnOpen = new Button { Text = "Terminal", AutoSize = true };
-            var btnMon = new Button { Text = "Giám sát", AutoSize = true };
-            var btnProc = new Button { Text = "Tiến trình", AutoSize = true };
-            var btnLog = new Button { Text = "Log file", AutoSize = true };
-            var btnDocker = new Button { Text = "Docker", AutoSize = true };
-            var btnMgr = new Button { Text = "Quản lý…", AutoSize = true };
-            btnOpen.Click += (s, e) => OpenTerminalForSelected();
-            btnMon.Click += (s, e) => OpenMonitor();
-            btnProc.Click += (s, e) => OpenProcessesForSelected();
-            btnLog.Click += (s, e) => OpenLogForSelected();
-            btnDocker.Click += (s, e) => OpenDockerForSelected();
-            btnMgr.Click += (s, e) => ManageHosts();
-            sideBtns.Controls.AddRange(new Control[] { btnOpen, btnMon, btnProc, btnLog, btnDocker, btnMgr });
-            _serverList.DoubleClick += (s, e) => OpenTerminalForSelected();
+            _btnOpen.Click += (s, e) => OpenForCurrentSection();
+            _serverList.DoubleClick += (s, e) => OpenForCurrentSection();
             _serverList.MouseDown += (s, e) =>
             {
                 // Chuột phải chọn luôn dòng dưới con trỏ (ListBox mặc định không làm vậy) rồi hiện menu.
@@ -89,36 +158,20 @@ namespace TreSSH
                 m.Items.Add("Quản lý Docker", null, (a, b) => OpenDockerForSelected());
                 m.Show(_serverList, e.Location);
             };
-            _serverList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { OpenTerminalForSelected(); e.Handled = true; } };
+            _serverList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { OpenForCurrentSection(); e.Handled = true; } };
+            // Đổi server đang chọn: nếu mục hiện tại đã có tab của server đó (Tiến trình / Docker) thì chuyển tới luôn.
+            _serverList.SelectedIndexChanged += (s, e) => ActivateExistingTabForSelected();
             side.Controls.Add(_serverList);
             side.Controls.Add(head);
-            side.Controls.Add(sideBtns);
+            side.Controls.Add(_btnOpen);
 
-            // ----- Tab File: 2 khung + nút copy -----
-            var filePage = new TabPage("📁 File (2 khung)");
-            var split = new SplitContainer { Dock = DockStyle.Fill, SplitterDistance = 440 };
-            split.Panel1.Controls.Add(_left);
-            split.Panel2.Controls.Add(_right);
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 36, Padding = new Padding(6, 4, 6, 4) };
-            var toRight = new Button { Text = "Copy  →", AutoSize = true };
-            var toLeft = new Button { Text = "←  Copy", AutoSize = true };
-            var cancel = new Button { Text = "Dừng", AutoSize = true, Enabled = false };
-            toRight.Click += async (s, e) => await CopySelection(_left, _right, cancel);
-            toLeft.Click += async (s, e) => await CopySelection(_right, _left, cancel);
-            cancel.Click += (s, e) => { if (_cts != null) _cts.Cancel(); };
-            bar.Controls.AddRange(new Control[] { toRight, toLeft, cancel });
-            filePage.Controls.Add(split);
-            filePage.Controls.Add(bar);
-            _tabs.TabPages.Add(filePage);
-
-            // Đóng tab: nhấp chuột giữa vào tiêu đề, hoặc chuột phải → Đóng tab.
-            _tabs.MouseUp += Tabs_MouseUp;
-            _tabs.SelectedIndexChanged += (s, e) => FocusSelectedTerminal();
-
+            // ----- Ghép: [rail] [cột server | nội dung] -----
+            var content = new Panel { Dock = DockStyle.Fill };
+            foreach (var sc in order) content.Controls.Add(_sec[sc].Root);
             var outer = new SplitContainer { Dock = DockStyle.Fill, FixedPanel = FixedPanel.Panel1, Panel1MinSize = 170 };
-            _outer = outer; _fileSplit = split;
+            _outer = outer;
             outer.Panel1.Controls.Add(side);
-            outer.Panel2.Controls.Add(_tabs);
+            outer.Panel2.Controls.Add(content);
 
             var strip = new StatusStrip();
             strip.Items.Add(_status);
@@ -131,14 +184,76 @@ namespace TreSSH
             }
             RefreshHosts();
 
+            // Thứ tự Add quyết định thứ tự dock: control Add SAU cùng được dock TRƯỚC.
             Controls.Add(outer);
+            Controls.Add(rail);
             Controls.Add(strip);
             Controls.Add(menu);
             MainMenuStrip = menu;
+            ShowSection(Section.Terminal);
+        }
+
+        static Button MakeNavButton(string text, object unused)
+        {
+            var b = new Button
+            {
+                Text = text, Dock = DockStyle.Top, Height = 40, FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(14, 0, 0, 0), BackColor = NavBack, ForeColor = Color.White, UseVisualStyleBackColor = false, TabStop = false,
+                Font = new Font("Segoe UI", 10f)
+            };
+            b.FlatAppearance.BorderSize = 0;
+            b.FlatAppearance.MouseOverBackColor = NavHover;
+            b.FlatAppearance.MouseDownBackColor = NavActive;
+            return b;
+        }
+
+        // Dựng vùng nội dung của một mục. Mục nhiều phiên có TabControl + dòng hướng dẫn lúc rỗng.
+        void BuildSection(Section sec, string navText, string openText, bool needsServer, string hint)
+        {
+            var v = new SectionView { Root = new Panel { Dock = DockStyle.Fill, Visible = false }, NeedsServer = needsServer, OpenText = openText, NavText = navText };
+            if (hint != null)
+            {
+                v.Tabs = new TabControl { Dock = DockStyle.Fill };
+                v.Hint = new Label { Dock = DockStyle.Fill, Text = hint, TextAlign = ContentAlignment.MiddleCenter, ForeColor = SystemColors.GrayText, Font = new Font("Segoe UI", 11f), BackColor = SystemColors.Control };
+                var tabs = v.Tabs; var lb = v.Hint;
+                Action sync = () => { lb.Visible = tabs.TabCount == 0; tabs.Visible = tabs.TabCount > 0; };
+                tabs.ControlAdded += (s, e) => sync();
+                tabs.ControlRemoved += (s, e) => { if (IsHandleCreated) BeginInvoke(sync); else sync(); };   // TabCount chỉ cập nhật sau khi gỡ xong
+                // Đóng tab: nhấp chuột giữa vào tiêu đề, hoặc chuột phải → Đóng tab.
+                tabs.MouseUp += Tabs_MouseUp;
+                tabs.SelectedIndexChanged += (s, e) => { if (_current == Section.Terminal) FocusSelectedTerminal(); };
+                v.Root.Controls.Add(tabs);
+                v.Root.Controls.Add(lb);
+                sync();
+            }
+            _sec[sec] = v;
+        }
+
+        void ShowSection(Section sec)
+        {
+            _current = sec;
+            foreach (var kv in _sec) kv.Value.Root.Visible = kv.Key == sec;
+            foreach (var kv in _nav)
+            {
+                bool on = kv.Key == sec;
+                kv.Value.BackColor = on ? NavActive : NavBack;
+                kv.Value.FlatAppearance.MouseOverBackColor = on ? NavActive : NavHover;
+            }
+            var v = _sec[sec];
+            if (sec == Section.Monitor) EnsureMonitor();
+            // Mục cần chọn server thì hiện cột danh sách; Giám sát / File tự có bộ chọn riêng nên ẩn cho rộng chỗ.
+            if (_outer != null)
+            {
+                _outer.Panel1Collapsed = !v.NeedsServer;
+                if (v.NeedsServer) FixSplitters();
+            }
+            if (v.OpenText != null) _btnOpen.Text = v.OpenText;
+            if (sec == Section.Terminal) FocusSelectedTerminal();
+            ActivateExistingTabForSelected();
         }
 
         // SplitterDistance đặt trong constructor bị WinForms ép lại theo kích thước tạm lúc đó (SplitContainer mặc định rất nhỏ),
-        // nên thanh bên chỉ còn ~130px thay vì 190px → nút bị cắt. Phải đặt SAU khi form có kích thước thật.
+        // nên cột chỉ còn ~130px → nút bị cắt. Phải đặt SAU khi form có kích thước thật.
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
@@ -149,7 +264,7 @@ namespace TreSSH
         {
             try
             {
-                if (_outer != null) _outer.SplitterDistance = Math.Max(_outer.Panel1MinSize, Math.Min(210, _outer.Width / 3));
+                if (_outer != null && !_outer.Panel1Collapsed) _outer.SplitterDistance = Math.Max(_outer.Panel1MinSize, Math.Min(210, _outer.Width / 3));
                 if (_fileSplit != null && _fileSplit.Width > 200) _fileSplit.SplitterDistance = _fileSplit.Width / 2;
             }
             catch (InvalidOperationException) { /* kích thước chưa đủ — giữ mặc định */ }
@@ -166,51 +281,92 @@ namespace TreSSH
             if (_monitor != null) _monitor.SetHosts(_hosts);
         }
 
+        HostInfo SelectedHostOrHint()
+        {
+            var h = _serverList.SelectedItem as HostInfo;
+            if (h == null) _status.Text = _hosts.Count == 0 ? "Chưa có server — bấm “Server” ở thanh bên trái để thêm." : "Chọn một server ở cột bên trái trước.";
+            return h;
+        }
+
+        /// Nhấp đúp / Enter / nút "Mở…": mở phiên của MỤC ĐANG XEM cho server đang chọn.
+        void OpenForCurrentSection()
+        {
+            switch (_current)
+            {
+                case Section.Terminal: OpenTerminalForSelected(); break;
+                case Section.Process: OpenProcessesForSelected(); break;
+                case Section.Log: OpenLogForSelected(); break;
+                case Section.Docker: OpenDockerForSelected(); break;
+            }
+        }
+
+        void ActivateExistingTabForSelected()
+        {
+            var h = _serverList.SelectedItem as HostInfo;
+            var tabs = _sec[_current].Tabs;
+            if (h == null || tabs == null) return;
+            if (_current != Section.Process && _current != Section.Docker) return;     // các mục nhiều phiên khác: mỗi lần mở là tab mới
+            var ex = FindTab(_current, h.Id);
+            if (ex != null && tabs.SelectedTab != ex) tabs.SelectedTab = ex;
+        }
+
+        TabPage FindTab(Section sec, string hostId)
+        {
+            var tabs = _sec[sec].Tabs;
+            foreach (TabPage p in tabs.TabPages)
+            {
+                var pp = p.Tag as ProcessPage; if (pp != null && pp.ServerId == hostId) return p;
+                var dp = p.Tag as DockerPage; if (dp != null && dp.ServerId == hostId) return p;
+            }
+            return null;
+        }
+
+        void AddTab(Section sec, TabPage page)
+        {
+            var tabs = _sec[sec].Tabs;
+            tabs.TabPages.Add(page);
+            ShowSection(sec);
+            tabs.SelectedTab = page;
+        }
+
         // ---------- Giám sát ----------
 
-        void OpenMonitor()
+        void EnsureMonitor()
         {
-            if (_monitorTab != null && _tabs.TabPages.Contains(_monitorTab)) { _tabs.SelectedTab = _monitorTab; return; }
-            _monitor = new MonitorPage();
+            if (_monitor != null) return;
+            _monitor = new MonitorPage { Dock = DockStyle.Fill };
             _monitor.AlertRaised += OnAlert;
             _monitor.ProcessesRequested += OpenProcesses;
-            _monitorTab = new TabPage("📊 Giám sát");
-            _monitorTab.Controls.Add(_monitor);
-            _tabs.TabPages.Add(_monitorTab);
-            _tabs.SelectedTab = _monitorTab;
+            _sec[Section.Monitor].Root.Controls.Add(_monitor);
             _monitor.SetHosts(_hosts);
             _status.Text = "Đang đo CPU/RAM " + _hosts.Count + " server";
         }
+
+        void OpenMonitor() { ShowSection(Section.Monitor); }
 
         // ---------- Tiến trình ----------
 
         void OpenProcessesForSelected()
         {
-            var h = _serverList.SelectedItem as HostInfo;
-            if (h == null)
-            {
-                _status.Text = _hosts.Count == 0 ? "Chưa có server — thêm ở Server → Quản lý server." : "Chọn một server ở thanh bên trước.";
-                return;
-            }
-            OpenProcesses(h);
+            var h = SelectedHostOrHint();
+            if (h != null) OpenProcesses(h);
         }
 
         void OpenProcesses(HostInfo h)
         {
             // Mỗi server một tab: mở lại thì chuyển tới tab cũ thay vì tạo thêm kết nối.
-            foreach (TabPage existing in _tabs.TabPages)
-                if (existing.Tag is ProcessPage && ((ProcessPage)existing.Tag).ServerId == h.Id) { _tabs.SelectedTab = existing; return; }
+            var existing = FindTab(Section.Process, h.Id);
+            if (existing != null) { ShowSection(Section.Process); _sec[Section.Process].Tabs.SelectedTab = existing; return; }
 
             ProcessClient client;
             try { client = new ProcessClient(SshAuth.Build(h)); }
             catch (Exception ex) { MessageBox.Show("Không dựng được thông tin đăng nhập: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
 
-            var page = new TabPage("⚙ Tiến trình — " + h.Display) { Padding = new Padding(0) };
+            var page = new TabPage("⚙ " + h.Display) { Padding = new Padding(0) };
             var view = new ProcessPage(h.Display, client) { ServerId = h.Id };
             page.Tag = view;
             page.Controls.Add(view);
-            _tabs.TabPages.Add(page);
-            _tabs.SelectedTab = page;
+            AddTab(Section.Process, page);
             _status.Text = "Đã mở danh sách tiến trình của " + h.Display;
         }
 
@@ -226,34 +382,28 @@ namespace TreSSH
 
         void OpenDockerForSelected()
         {
-            var h = _serverList.SelectedItem as HostInfo;
-            if (h == null)
-            {
-                _status.Text = _hosts.Count == 0 ? "Chưa có server — thêm ở Server → Quản lý server." : "Chọn một server ở thanh bên trước.";
-                return;
-            }
-            OpenDocker(h);
+            var h = SelectedHostOrHint();
+            if (h != null) OpenDocker(h);
         }
 
         void OpenDocker(HostInfo h)
         {
             // Mỗi server một tab Docker (mở lại thì chuyển tới tab cũ, khỏi tạo thêm kết nối).
-            foreach (TabPage existing in _tabs.TabPages)
-                if (existing.Tag is DockerPage && ((DockerPage)existing.Tag).ServerId == h.Id) { _tabs.SelectedTab = existing; return; }
+            var existing = FindTab(Section.Docker, h.Id);
+            if (existing != null) { ShowSection(Section.Docker); _sec[Section.Docker].Tabs.SelectedTab = existing; return; }
 
             Renci.SshNet.ConnectionInfo ci;
             try { ci = SshAuth.Build(h); }
             catch (Exception ex) { MessageBox.Show("Không dựng được thông tin đăng nhập: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
 
-            var page = new TabPage("🐳 Docker — " + h.Display) { Padding = new Padding(0) };
+            var page = new TabPage("🐳 " + h.Display) { Padding = new Padding(0) };
             var view = new DockerPage(h.Display, new DockerClient(ci)) { ServerId = h.Id };
-            // "Xem log" → tab Log chạy `docker logs -f`; "Vào shell" → tab Terminal tự gõ `docker exec -it … sh`.
+            // "Xem log" → mục Log chạy `docker logs -f`; "Vào shell" → mục Terminal tự gõ `docker exec -it … sh`.
             view.LogRequested += (c, sudo) => OpenDockerLog(h, c, sudo);
             view.ShellRequested += (c, sudo) => OpenTerminal(h, DockerCmd.ExecShellInput(c.Id, sudo));
             page.Tag = view;
             page.Controls.Add(view);
-            _tabs.TabPages.Add(page);
-            _tabs.SelectedTab = page;
+            AddTab(Section.Docker, page);
             _status.Text = "Đã mở Docker của " + h.Display;
         }
 
@@ -266,8 +416,7 @@ namespace TreSSH
             var page = new TabPage("📜 " + c.Name + " — " + h.Display) { Padding = new Padding(0) };
             var view = new LogPage(h.Display, h.Id, ci, "docker logs " + c.Name, n => DockerCmd.LogsFollow(id, n, sudo));
             page.Controls.Add(view);
-            _tabs.TabPages.Add(page);
-            _tabs.SelectedTab = page;
+            AddTab(Section.Log, page);
             view.StartNow();
         }
 
@@ -275,13 +424,8 @@ namespace TreSSH
 
         void OpenLogForSelected()
         {
-            var h = _serverList.SelectedItem as HostInfo;
-            if (h == null)
-            {
-                _status.Text = _hosts.Count == 0 ? "Chưa có server — thêm ở Server → Quản lý server." : "Chọn một server ở thanh bên trước.";
-                return;
-            }
-            OpenLog(h);
+            var h = SelectedHostOrHint();
+            if (h != null) OpenLog(h);
         }
 
         void OpenLog(HostInfo h)
@@ -291,11 +435,10 @@ namespace TreSSH
             try { ci = SshAuth.Build(h); }
             catch (Exception ex) { MessageBox.Show("Không dựng được thông tin đăng nhập: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
 
-            var page = new TabPage("📜 Log — " + h.Display) { Padding = new Padding(0) };
+            var page = new TabPage("📜 " + h.Display) { Padding = new Padding(0) };
             var view = new LogPage(h.Display, h.Id, ci);
             page.Controls.Add(view);
-            _tabs.TabPages.Add(page);
-            _tabs.SelectedTab = page;
+            AddTab(Section.Log, page);
             view.PathBox.Focus();
             _status.Text = "Nhập đường dẫn file log rồi bấm Bắt đầu (Enter)";
         }
@@ -346,7 +489,7 @@ namespace TreSSH
             if (h == null)
             {
                 if (_hosts.Count == 0) { ManageHosts(); return; }
-                _status.Text = "Chọn một server ở thanh bên trước.";
+                _status.Text = "Chọn một server ở cột bên trái trước.";
                 return;
             }
             OpenTerminal(h);
@@ -359,8 +502,7 @@ namespace TreSSH
             // Server đặt tiêu đề (vd "root@web01: ~") → hiện trên tab, giữ tên server phía trước.
             term.TitleChanged += t => { if (!string.IsNullOrEmpty(t)) page.Text = "⌨ " + h.Display + " — " + Shorten(t, 28); };
             page.Controls.Add(term);
-            _tabs.TabPages.Add(page);
-            _tabs.SelectedTab = page;
+            AddTab(Section.Terminal, page);
             term.Start();
             term.View.Focus();
             _status.Text = "Đã mở terminal " + h.Display;
@@ -370,7 +512,8 @@ namespace TreSSH
 
         void FocusSelectedTerminal()
         {
-            var page = _tabs.SelectedTab;
+            var tabs = _sec[Section.Terminal].Tabs;
+            var page = tabs == null ? null : tabs.SelectedTab;
             if (page == null) return;
             foreach (Control c in page.Controls)
             {
@@ -381,18 +524,19 @@ namespace TreSSH
 
         void Tabs_MouseUp(object sender, MouseEventArgs e)
         {
-            for (int i = 0; i < _tabs.TabPages.Count; i++)
+            var tabs = (TabControl)sender;
+            for (int i = 0; i < tabs.TabPages.Count; i++)
             {
-                if (!_tabs.GetTabRect(i).Contains(e.Location)) continue;
-                var page = _tabs.TabPages[i];
+                if (!tabs.GetTabRect(i).Contains(e.Location)) continue;
+                var page = tabs.TabPages[i];
                 if (e.Button == MouseButtons.Middle) { CloseTab(page); }
-                else if (e.Button == MouseButtons.Right && i > 0)
+                else if (e.Button == MouseButtons.Right)
                 {
                     var m = new ContextMenuStrip();
                     m.Items.Add("Đóng tab", null, (s, a) => CloseTab(page));
                     var h = page.Tag as HostInfo;
                     if (h != null) m.Items.Add("Nhân đôi (mở phiên mới)", null, (s, a) => OpenTerminal(h));
-                    m.Show(_tabs, e.Location);
+                    m.Show(tabs, e.Location);
                 }
                 return;
             }
@@ -400,12 +544,13 @@ namespace TreSSH
 
         void CloseTab(TabPage page)
         {
-            if (page == null || page == _tabs.TabPages[0]) return;     // tab File không đóng
-            int idx = _tabs.TabPages.IndexOf(page);
-            if (page == _monitorTab) { _monitor = null; _monitorTab = null; }
-            _tabs.TabPages.Remove(page);
+            if (page == null) return;
+            var tabs = page.Parent as TabControl;
+            if (tabs == null) return;
+            int idx = tabs.TabPages.IndexOf(page);
+            tabs.TabPages.Remove(page);
             page.Dispose();                                             // dừng phiên SSH + timer
-            _tabs.SelectedIndex = Math.Max(0, Math.Min(idx - 1, _tabs.TabPages.Count - 1));
+            if (tabs.TabPages.Count > 0) tabs.SelectedIndex = Math.Max(0, Math.Min(idx - 1, tabs.TabPages.Count - 1));
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -413,23 +558,26 @@ namespace TreSSH
             base.OnFormClosing(e);
             // Bắt buộc gỡ icon khay, nếu không nó nằm lại ở khay hệ thống đến khi rê chuột qua.
             if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; }
-            foreach (var p in _tabs.TabPages.Cast<TabPage>().ToList()) if (p != _tabs.TabPages[0]) p.Dispose();
+            foreach (var v in _sec.Values)
+                if (v.Tabs != null) foreach (var p in v.Tabs.TabPages.Cast<TabPage>().ToList()) p.Dispose();
+            if (_monitor != null) { _monitor.Dispose(); _monitor = null; }
         }
 
         void ShowHelp()
         {
             MessageBox.Show(
-                "THANH BÊN: nhấp đúp một server để mở terminal SSH trong tab mới.\r\n" +
-                "Tab: chuột giữa hoặc chuột phải vào tiêu đề tab để đóng.\r\n\r\n" +
+                "THANH BÊN TRÁI: chọn mục Terminal / Giám sát / Tiến trình / Log file / Docker / File. Mỗi mục là một khu riêng có thanh tab riêng.\r\n" +
+                "Chọn server ở cột danh sách rồi nhấp đúp (hoặc bấm nút “Mở…” dưới cột): mở phiên của mục đang xem. Đổi mục thì server đang chọn được giữ nguyên.\r\n" +
+                "Tab: chuột giữa hoặc chuột phải vào tiêu đề tab để đóng. “Server” ở đáy thanh bên: thêm/sửa/xóa server.\r\n\r\n" +
                 "TERMINAL\r\n" +
                 "  Ctrl+Shift+C / Ctrl+Shift+V   copy / dán      (hoặc Ctrl+Insert / Shift+Insert)\r\n" +
                 "  Chuột phải                    có chọn chữ → copy, không thì dán\r\n" +
                 "  Lăn chuột / Shift+PageUp      xem lại lịch sử\r\n" +
                 "  Ctrl + lăn chuột (hoặc Ctrl +/-)  đổi cỡ chữ\r\n" +
                 "  Mất kết nối: nhấn Enter để kết nối lại.\r\n\r\n" +
-                "GIÁM SÁT: tab 📊 đo CPU/RAM (kèm tải, uptime, đĩa) của mọi server theo chu kỳ 2–30 giây,\r\n" +
-                "  có biểu đồ CPU ~3 phút gần nhất. Cần server Linux (đọc /proc).\r\n\r\n" +
-                "TAB FILE: mỗi khung chọn \"Máy này\" hoặc một server, kéo–thả để copy.\r\n" +
+                "GIÁM SÁT: đo CPU/RAM/mạng/đĩa của mọi server theo chu kỳ 2–30 giây, có biểu đồ và cảnh báo vượt ngưỡng.\r\n" +
+                "  Sau lần mở đầu tiên, giám sát chạy NỀN: sang mục khác vẫn đo và vẫn báo cảnh báo. Cần server Linux (đọc /proc).\r\n\r\n" +
+                "FILE: mỗi khung chọn \"Máy này\" hoặc một server, kéo–thả để copy.\r\n" +
                 "  Thả lên thư mục = copy vào trong. Kéo thẳng từ Explorer vào khung server để upload.\r\n\r\n" +
                 "Dữ liệu server: " + HostStore.Dir + "\r\n" +
                 "Mật khẩu mã hóa bằng DPAPI theo tài khoản Windows hiện tại.",
