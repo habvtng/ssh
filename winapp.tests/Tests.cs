@@ -77,6 +77,7 @@ namespace TreSSH.Tests
             ScrollRegion();
             Modes();
             Metrics();
+            TermNames();
             Alerts();
             Processes();
             History();
@@ -251,6 +252,21 @@ namespace TreSSH.Tests
             Check(t.BracketedPaste, "CSI ?2004h bật bracketed paste");
             t.Feed("\u001b[?1l\u001b[?2004l");
             Check(!t.AppCursorKeys && !t.BracketedPaste, "CSI ?..l tắt lại");
+        }
+
+        static void TermNames()
+        {
+            Check(TermNaming.Name("web", 1, null) == "web", "tên phiên đầu không đánh số");
+            Check(TermNaming.Name("web", 2, null) == "web 2" && TermNaming.Name("web", 7, "") == "web 7", "phiên thứ 2, 7 đánh số");
+            Check(TermNaming.Name("web", 3, "  deploy  ") == "deploy", "tên tự đặt được cắt khoảng trắng và thay hẳn tên mặc định");
+            Check(TermNaming.Name("web", 2, "   ") == "web 2", "tên tự đặt toàn khoảng trắng → quay về mặc định");
+            Check(TermNaming.Text("web", 1, null, "root@web: ~") == "web — root@web: ~", "tiêu đề server đặt được nối sau tên");
+            Check(TermNaming.Text("web", 2, null, null) == "web 2" && TermNaming.Text("web", 1, null, "") == "web", "không có tiêu đề server thì chỉ tên");
+            Check(TermNaming.Text("web", 1, "build", "root@web: ~") == "build", "đã tự đặt tên thì KHÔNG nối tiêu đề server (người dùng kiểm soát)");
+            var longTitle = new string('x', 80);
+            var t = TermNaming.Text("web", 1, null, longTitle);
+            Check(t.Length <= "web — ".Length + 28 && t.EndsWith("…"), "tiêu đề dài bị rút gọn bằng …");
+            Check(TermNaming.Shorten(null, 5) == "" && TermNaming.Shorten("abc", 5) == "abc" && TermNaming.Shorten("abcdef", 5) == "abcd…", "Shorten");
         }
 
         static void Metrics()

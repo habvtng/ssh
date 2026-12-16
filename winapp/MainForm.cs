@@ -27,6 +27,7 @@ namespace TreSSH
             public Panel Root;
             public TabControl Tabs;         // null với Giám sát / File
             public Label Hint;              // dòng hướng dẫn khi chưa có tab nào
+            public ToolStrip Toolbar;       // chỉ mục Terminal: Phiên mới / Nhân đôi / Đổi tên / Kết nối lại / Đóng
             public bool NeedsServer;        // có hiện cột danh sách server không
             public string OpenText;         // chữ của nút "Mở…" dưới cột server
             public string NavText;
@@ -87,7 +88,8 @@ namespace TreSSH
                 new ToolStripSeparator(),
                 new ToolStripMenuItem("Thoát", null, (s, e) => Close()) });
             var mTab = new ToolStripMenuItem("&Tab");
-            mTab.DropDownItems.Add(new ToolStripMenuItem("Đóng tab hiện tại", null, (s, e) => { var t = _sec[_current].Tabs; if (t != null) CloseTab(t.SelectedTab); }));
+            mTab.DropDownItems.Add(new ToolStripMenuItem("Phiên terminal mới tới server đang chọn", null, (s, e) => OpenTerminalForSelected()) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.T });
+            mTab.DropDownItems.Add(new ToolStripMenuItem("Đóng tab hiện tại", null, (s, e) => { var t = _sec[_current].Tabs; if (t != null) RequestClose(t.SelectedTab); }) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.W });
             var mHelp = new ToolStripMenuItem("&Trợ giúp", null, (s, e) => ShowHelp());
             menu.Items.AddRange(new ToolStripItem[] { mServer, mTab, mHelp });
 
@@ -221,9 +223,23 @@ namespace TreSSH
                 tabs.ControlRemoved += (s, e) => { if (IsHandleCreated) BeginInvoke(sync); else sync(); };   // TabCount chỉ cập nhật sau khi gỡ xong
                 // Đóng tab: nhấp chuột giữa vào tiêu đề, hoặc chuột phải → Đóng tab.
                 tabs.MouseUp += Tabs_MouseUp;
-                tabs.SelectedIndexChanged += (s, e) => { if (_current == Section.Terminal) FocusSelectedTerminal(); };
+                TabStrip.Style(tabs, DotFor, RequestClose);             // nút × + chấm trạng thái (chỉ terminal có chấm)
+                tabs.SelectedIndexChanged += (s, e) =>
+                {
+                    if (sec != Section.Terminal) return;
+                    if (_current == Section.Terminal) FocusSelectedTerminal();
+                    SyncServerToSelectedTerminal();
+                    UpdateTerminalToolbar();
+                };
+                tabs.ControlAdded += (s, e) => { if (sec == Section.Terminal) UpdateTerminalToolbar(); };
+                tabs.ControlRemoved += (s, e) => { if (sec == Section.Terminal) { if (IsHandleCreated) BeginInvoke((Action)UpdateTerminalToolbar); else UpdateTerminalToolbar(); } };
                 v.Root.Controls.Add(tabs);
                 v.Root.Controls.Add(lb);
+                if (sec == Section.Terminal)
+                {
+                    v.Toolbar = BuildTerminalToolbar();
+                    v.Root.Controls.Add(v.Toolbar);                       // Add SAU cùng → dock trên cùng
+                }
                 sync();
             }
             _sec[sec] = v;
@@ -496,20 +512,73 @@ namespace TreSSH
             OpenTerminal(h);
         }
 
+        /// Một phiên terminal = một TabPage; Tag trỏ tới đây để tab biết server / số thứ tự / tên tự đặt.
+        class TermPage
+        {
+            public HostInfo Host;
+            public int Number;
+            public string Custom;
+            public string ServerTitle;
+            public TerminalTab Term;
+        }
+
+        readonly Dictionary<string, int> _termCounter = new Dictionary<string, int>();
+
+        /// Hỏi xác nhận trước khi ngắt phiên đang chạy. Test gán hàm này để khỏi hiện hộp thoại thật.
+        internal Func<string, bool> ConfirmKill;
+        bool Confirm(string msg)
+        {
+            if (ConfirmKill != null) return ConfirmKill(msg);
+            return MessageBox.Show(this, msg, "Tre SSH", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+
+        internal TabControl TerminalTabs { get { return _sec[Section.Terminal].Tabs; } }
+        internal ToolStrip TerminalToolbar { get { return _sec[Section.Terminal].Toolbar; } }
+
+        TermPage TermOf(TabPage p) { return p == null ? null : p.Tag as TermPage; }
+        TabPage SelectedTermPage() { var t = TerminalTabs; return t == null ? null : t.SelectedTab; }
+
+        Color? DotFor(TabPage p)
+        {
+            var tp = TermOf(p);
+            if (tp == null) return null;
+            switch (tp.Term.State)
+            {
+                case TermState.Connecting: return Color.FromArgb(0xF0, 0xA0, 0x30);
+                case TermState.Connected: return Color.FromArgb(0x2E, 0xA0, 0x43);
+                case TermState.Failed: return Color.FromArgb(0xD9, 0x53, 0x4F);
+                default: return Color.FromArgb(0x90, 0x90, 0x90);
+            }
+        }
+
+        void RefreshTermText(TabPage page)
+        {
+            var tp = TermOf(page);
+            if (tp == null) return;
+            page.Text = TermNaming.Text(tp.Host.Display, tp.Number, tp.Custom, tp.ServerTitle);
+            page.ToolTipText = page.Text + "  (" + tp.Host.Username + "@" + tp.Host.Host + ":" + tp.Host.Port + ")";
+            var t = TerminalTabs; if (t != null) t.Invalidate();
+        }
+
         void OpenTerminal(HostInfo h, string startupInput = null)
         {
-            var page = new TabPage("⌨ " + h.Display) { Padding = new Padding(0), Tag = h };
+            int n; _termCounter.TryGetValue(h.Id, out n); n++; _termCounter[h.Id] = n;
+            var page = new TabPage { Padding = new Padding(0) };
             var term = new TerminalTab(h) { StartupInput = startupInput };
-            // Server đặt tiêu đề (vd "root@web01: ~") → hiện trên tab, giữ tên server phía trước.
-            term.TitleChanged += t => { if (!string.IsNullOrEmpty(t)) page.Text = "⌨ " + h.Display + " — " + Shorten(t, 28); };
+            var tp = new TermPage { Host = h, Number = n, Term = term };
+            page.Tag = tp;
+            // Server đặt tiêu đề (vd "root@web01: ~") → hiện sau tên phiên, trừ khi người dùng đã tự đặt tên.
+            term.TitleChanged += t => { tp.ServerTitle = t; RefreshTermText(page); };
+            term.StateChanged += () => { var tt = TerminalTabs; if (tt != null) tt.Invalidate(); UpdateTerminalToolbar(); };
             page.Controls.Add(term);
+            RefreshTermText(page);
             AddTab(Section.Terminal, page);
             term.Start();
             term.View.Focus();
-            _status.Text = "Đã mở terminal " + h.Display;
+            _status.Text = "Đã mở terminal " + page.Text;
         }
 
-        static string Shorten(string s, int max) { return s.Length <= max ? s : s.Substring(0, max - 1) + "…"; }
+        internal void OpenTerminalForTest(HostInfo h) { OpenTerminal(h); }
 
         void FocusSelectedTerminal()
         {
@@ -523,6 +592,77 @@ namespace TreSSH
             }
         }
 
+        /// Chọn tab phiên của server nào thì cột server nhảy theo server đó.
+        void SyncServerToSelectedTerminal()
+        {
+            var tp = TermOf(SelectedTermPage());
+            if (tp == null) return;
+            for (int i = 0; i < _serverList.Items.Count; i++)
+            {
+                var h = _serverList.Items[i] as HostInfo;
+                if (h != null && h.Id == tp.Host.Id) { if (_serverList.SelectedIndex != i) _serverList.SelectedIndex = i; return; }
+            }
+        }
+
+        ToolStrip BuildTerminalToolbar()
+        {
+            var ts = new ToolStrip { Dock = DockStyle.Top, GripStyle = ToolStripGripStyle.Hidden, Name = "term-toolbar" };
+            ToolStripButton Btn(string name, string text, string tip, EventHandler click)
+            {
+                var b = new ToolStripButton(text) { Name = name, ToolTipText = tip, DisplayStyle = ToolStripItemDisplayStyle.Text };
+                b.Click += click;
+                return b;
+            }
+            ts.Items.Add(Btn("tb-new", "＋ Phiên mới", "Mở phiên terminal mới tới server đang chọn (Ctrl+Shift+T)", (s, e) => OpenTerminalForSelected()));
+            ts.Items.Add(Btn("tb-dup", "⧉ Nhân đôi", "Mở phiên mới tới cùng server với tab đang chọn", (s, e) => DuplicateSelectedTerminal()));
+            ts.Items.Add(Btn("tb-rename", "✎ Đổi tên", "Đặt tên cho phiên đang chọn", (s, e) => RenameTerminal(SelectedTermPage())));
+            ts.Items.Add(Btn("tb-reconnect", "↻ Kết nối lại", "Nối lại phiên đã thoát hoặc bị lỗi (hoặc nhấn Enter trong terminal)", (s, e) => ReconnectTerminal(SelectedTermPage())));
+            ts.Items.Add(new ToolStripSeparator());
+            ts.Items.Add(Btn("tb-close", "✕ Đóng phiên", "Đóng (kill) phiên đang chọn (Ctrl+Shift+W)", (s, e) => RequestClose(SelectedTermPage())));
+            ts.Items.Add(Btn("tb-closeothers", "Đóng các phiên khác", "Đóng mọi phiên trừ phiên đang chọn", (s, e) => CloseOtherTerminals(SelectedTermPage())));
+            return ts;
+        }
+
+        void UpdateTerminalToolbar()
+        {
+            var ts = _sec.ContainsKey(Section.Terminal) ? _sec[Section.Terminal].Toolbar : null;
+            var tabs = TerminalTabs;
+            if (ts == null || tabs == null) return;
+            var tp = TermOf(tabs.SelectedTab);
+            bool has = tp != null;
+            ts.Items["tb-dup"].Enabled = has;
+            ts.Items["tb-rename"].Enabled = has;
+            ts.Items["tb-close"].Enabled = has;
+            ts.Items["tb-closeothers"].Enabled = has && tabs.TabCount > 1;
+            ts.Items["tb-reconnect"].Enabled = has && (tp.Term.State == TermState.Ended || tp.Term.State == TermState.Failed);
+        }
+
+        void DuplicateSelectedTerminal()
+        {
+            var tp = TermOf(SelectedTermPage());
+            if (tp != null) OpenTerminal(tp.Host);
+        }
+
+        void ReconnectTerminal(TabPage page)
+        {
+            var tp = TermOf(page);
+            if (tp == null) return;
+            if (tp.Term.State == TermState.Ended || tp.Term.State == TermState.Failed) { tp.Term.Reconnect(); tp.Term.View.Focus(); }
+        }
+
+        void RenameTerminal(TabPage page)
+        {
+            var tp = TermOf(page);
+            if (tp == null) return;
+            var cur = TermNaming.Name(tp.Host.Display, tp.Number, tp.Custom);
+            var name = PromptForm.Ask(this, "Đổi tên phiên", "Tên phiên (để trống = tên mặc định):", cur);
+            if (name == null) return;
+            tp.Custom = name.Trim().Length == 0 ? null : name.Trim();
+            RefreshTermText(page);
+        }
+
+        internal void RenameTerminalForTest(TabPage page, string name) { var tp = TermOf(page); if (tp != null) { tp.Custom = string.IsNullOrWhiteSpace(name) ? null : name.Trim(); RefreshTermText(page); } }
+
         void Tabs_MouseUp(object sender, MouseEventArgs e)
         {
             var tabs = (TabControl)sender;
@@ -530,19 +670,50 @@ namespace TreSSH
             {
                 if (!tabs.GetTabRect(i).Contains(e.Location)) continue;
                 var page = tabs.TabPages[i];
-                if (e.Button == MouseButtons.Middle) { CloseTab(page); }
+                if (e.Button == MouseButtons.Middle) { RequestClose(page); }
                 else if (e.Button == MouseButtons.Right)
                 {
                     var m = new ContextMenuStrip();
-                    m.Items.Add("Đóng tab", null, (s, a) => CloseTab(page));
-                    var h = page.Tag as HostInfo;
-                    if (h != null) m.Items.Add("Nhân đôi (mở phiên mới)", null, (s, a) => OpenTerminal(h));
+                    var tp = TermOf(page);
+                    if (tp != null)
+                    {
+                        m.Items.Add("Đổi tên…", null, (s, a) => RenameTerminal(page));
+                        m.Items.Add("Phiên mới tới server này", null, (s, a) => OpenTerminal(tp.Host));
+                        if (tp.Term.State == TermState.Ended || tp.Term.State == TermState.Failed) m.Items.Add("Kết nối lại", null, (s, a) => ReconnectTerminal(page));
+                        m.Items.Add(new ToolStripSeparator());
+                    }
+                    m.Items.Add("Đóng tab", null, (s, a) => RequestClose(page));
+                    if (tp != null && tabs.TabCount > 1) m.Items.Add("Đóng các phiên khác…", null, (s, a) => CloseOtherTerminals(page));
                     m.Show(tabs, e.Location);
                 }
                 return;
             }
         }
 
+        /// Đóng tab có hỏi xác nhận nếu là phiên terminal ĐANG kết nối (đóng = ngắt shell và tiến trình trong phiên).
+        void RequestClose(TabPage page)
+        {
+            if (page == null) return;
+            var tp = TermOf(page);
+            if (tp != null && tp.Term.State == TermState.Connected &&
+                !Confirm("Đóng phiên \"" + page.Text + "\"?\r\n\r\nShell và mọi tiến trình đang chạy trong phiên sẽ bị ngắt (server gửi SIGHUP). Các phiên khác không bị ảnh hưởng."))
+                return;
+            CloseTab(page);
+        }
+
+        void CloseOtherTerminals(TabPage keep)
+        {
+            var tabs = TerminalTabs;
+            if (tabs == null || keep == null) return;
+            var others = tabs.TabPages.Cast<TabPage>().Where(p => p != keep && TermOf(p) != null).ToList();
+            if (others.Count == 0) return;
+            int live = others.Count(p => TermOf(p).Term.State == TermState.Connected);
+            if (live > 0 && !Confirm("Đóng " + others.Count + " phiên khác?\r\n\r\n" + live + " phiên đang kết nối — shell và tiến trình trong đó sẽ bị ngắt (server gửi SIGHUP).")) return;
+            foreach (var p in others) CloseTab(p);
+            tabs.SelectedTab = keep;
+        }
+
+        /// Đóng tab KHÔNG hỏi (dùng nội bộ / test). Giao diện dùng RequestClose.
         void CloseTab(TabPage page)
         {
             if (page == null) return;
@@ -550,12 +721,29 @@ namespace TreSSH
             if (tabs == null) return;
             int idx = tabs.TabPages.IndexOf(page);
             tabs.TabPages.Remove(page);
-            page.Dispose();                                             // dừng phiên SSH + timer
+            page.Dispose();                                             // dừng phiên SSH + timer → server đóng kênh, shell nhận SIGHUP
             if (tabs.TabPages.Count > 0) tabs.SelectedIndex = Math.Max(0, Math.Min(idx - 1, tabs.TabPages.Count - 1));
+        }
+
+        internal void RequestCloseForTest(TabPage p) { RequestClose(p); }
+        internal TermState TermStateAt(int i) { return TermOf(TerminalTabs.TabPages[i]).Term.State; }
+        internal void DebugSetStateAt(int i, TermState st) { TermOf(TerminalTabs.TabPages[i]).Term.DebugSetState(st); }
+        internal void CloseOthersForTest(TabPage keep) { CloseOtherTerminals(keep); }
+        internal int ConnectedTerminalCount()
+        {
+            var tabs = TerminalTabs;
+            return tabs == null ? 0 : tabs.TabPages.Cast<TabPage>().Count(p => TermOf(p) != null && TermOf(p).Term.State == TermState.Connected);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            int live = ConnectedTerminalCount();
+            if (live > 0 && e.CloseReason != CloseReason.WindowsShutDown && e.CloseReason != CloseReason.TaskManagerClosing &&
+                !Confirm("Còn " + live + " phiên terminal đang kết nối.\r\n\r\nThoát sẽ ngắt tất cả (shell và tiến trình trong phiên nhận SIGHUP). Thoát?"))
+            {
+                e.Cancel = true;
+                return;
+            }
             base.OnFormClosing(e);
             // Bắt buộc gỡ icon khay, nếu không nó nằm lại ở khay hệ thống đến khi rê chuột qua.
             if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; }

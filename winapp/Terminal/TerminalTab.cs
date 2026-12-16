@@ -6,6 +6,9 @@ using System.Windows.Forms;
 
 namespace TreSSH.Term
 {
+    /// Trạng thái phiên: đang nối / đã nối / đã thoát (shell exit, server đóng) / lỗi (không nối được, mất kết nối).
+    public enum TermState { Connecting, Connected, Ended, Failed }
+
     public class TerminalTab : Panel
     {
         readonly HostInfo _host;
@@ -17,6 +20,20 @@ namespace TreSSH.Term
 
         /// Server chương trình đặt tiêu đề (OSC 0/2) — vd "root@web01: /var/log".
         public event Action<string> TitleChanged;
+
+        public TermState State { get; private set; }
+        /// Đổi trạng thái (luôn gọi trên luồng UI).
+        public event Action StateChanged;
+
+        void SetState(TermState s)
+        {
+            if (State == s) return;
+            State = s;
+            var h = StateChanged; if (h != null) h();
+        }
+
+        /// Chỉ cho test giao diện: ép trạng thái mà không cần server thật.
+        internal void DebugSetState(TermState s) { SetState(s); }
 
         public TerminalView View { get { return _view; } }
 
@@ -46,6 +63,7 @@ namespace TreSSH.Term
             if (_connecting || _disposed) return;
             if (_sess != null && _sess.IsOpen) return;
             _connecting = true;
+            SetState(TermState.Connecting);
 
             if (_sess != null) { _sess.Dispose(); _sess = null; }
             _view.Print("\u001b[2mĐang kết nối " + _host.Username + "@" + _host.Host + ":" + _host.Port + " …\u001b[0m\r\n");
@@ -60,6 +78,7 @@ namespace TreSSH.Term
                 await Task.Run(() => sess.Connect());
                 if (_disposed) { sess.Dispose(); return; }
                 _sess = sess;
+                SetState(TermState.Connected);
                 _view.Focus();
                 var startup = StartupInput; StartupInput = null;
                 if (!string.IsNullOrEmpty(startup)) sess.Send(System.Text.Encoding.UTF8.GetBytes(startup + "\r"));
@@ -67,11 +86,15 @@ namespace TreSSH.Term
             catch (Exception ex)
             {
                 if (sess != null) sess.Dispose();
+                if (!_disposed) SetState(TermState.Failed);
                 _view.Print("\u001b[31mKhông kết nối được: " + ex.Message + "\u001b[0m\r\n" +
                             "Nhấn Enter để thử lại.\r\n");
             }
             finally { _connecting = false; }
         }
+
+        /// Kết nối lại khi phiên đã thoát/lỗi (nút "Kết nối lại" và phím Enter trong terminal). Phiên đang mở thì không làm gì.
+        public void Reconnect() { Start(); }
 
         void OnSessionClosed(TermSession which)
         {
@@ -81,6 +104,7 @@ namespace TreSSH.Term
                 BeginInvoke((Action)(() =>
                 {
                     if (_disposed || which != _sess) return;
+                    SetState(string.IsNullOrEmpty(which.CloseReason) ? TermState.Ended : TermState.Failed);
                     var why = string.IsNullOrEmpty(which.CloseReason) ? "" : " (" + which.CloseReason + ")";
                     _view.Print("\r\n\u001b[33m[Phiên đã đóng" + why + "] — nhấn Enter để kết nối lại.\u001b[0m\r\n");
                 }));

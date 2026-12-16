@@ -164,6 +164,19 @@ namespace TreSSH
                         Application.DoEvents();
                         mf.PerformLayout();
                         Save(mf, dir, "6-cua-so-chinh.png");
+                        // Mục Terminal: 4 phiên ở 4 trạng thái (đang nối / đã nối / đã thoát / lỗi) + tên tự đặt + thanh công cụ.
+                        var th = (HostInfo)((ListBox)mf.ServerListControl).Items[0];
+                        for (int k = 0; k < 4; k++) mf.OpenTerminalForTest(th);
+                        mf.Show(Section.Terminal);
+                        mf.DebugSetStateAt(0, Term.TermState.Connected);
+                        mf.DebugSetStateAt(1, Term.TermState.Connected);
+                        mf.DebugSetStateAt(2, Term.TermState.Ended);
+                        mf.DebugSetStateAt(3, Term.TermState.Failed);
+                        mf.RenameTerminalForTest(mf.TerminalTabs.TabPages[1], "deploy — build");
+                        mf.TerminalTabs.SelectedIndex = 1;
+                        Application.DoEvents(); mf.PerformLayout();
+                        Save(mf, dir, "7-terminal-nhieu-phien.png");
+                        for (int k = 0; k < 4; k++) mf.DebugSetStateAt(k, Term.TermState.Ended);   // khỏi hỏi xác nhận khi đóng form
                     }
                 }
                 finally { HostStore.DirOverride = null; try { Directory.Delete(tmpData, true); } catch { } }
@@ -588,6 +601,89 @@ namespace TreSSH
                     }
                 }
                 finally { HostStore.DirOverride = null; try { Directory.Delete(tmpLayout2, true); } catch { } }
+
+                // ---- Terminal nhiều phiên: tab có × + chấm trạng thái, thanh công cụ, đóng (kill) có xác nhận ----
+                var tmpTerm = Path.Combine(Path.GetTempPath(), "tressh-term-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                Directory.CreateDirectory(tmpTerm);
+                HostStore.DirOverride = tmpTerm;
+                try
+                {
+                    // Cổng 1 trên localhost luôn từ chối kết nối → phiên chuyển sang "lỗi" nhanh, không cần server thật.
+                    HostStore.Save(new System.Collections.Generic.List<HostInfo> { new HostInfo { Label = "srv-t", Host = "127.0.0.1", Port = 1, Username = "root", PasswordEnc = Secret.Protect("x") } });
+                    using (var mf = new MainForm())
+                    {
+                        mf.StartPosition = FormStartPosition.Manual; mf.Location = new System.Drawing.Point(-5000, -5000); mf.ShowInTaskbar = false;
+                        mf.Size = new System.Drawing.Size(1100, 650);
+                        mf.Show(); Application.DoEvents();
+                        var asked = new System.Collections.Generic.List<string>();
+                        bool answer = false;
+                        mf.ConfirmKill = msg => { asked.Add(msg); return answer; };
+                        mf.Show(Section.Terminal);
+                        mf.SelectServer(0);
+                        var th = (HostInfo)((ListBox)mf.ServerListControl).Items[0];
+                        mf.OpenTerminalForTest(th); mf.OpenTerminalForTest(th);
+                        var tabs = mf.TerminalTabs;
+                        Expect(tabs.TabCount == 2, "terminal: mở 2 phiên tới cùng một server → 2 tab (" + tabs.TabCount + ")");
+                        Expect(tabs.TabPages[0].Text.StartsWith("srv-t") && tabs.TabPages[1].Text.StartsWith("srv-t 2"),
+                               "terminal: tên phiên 'srv-t' và 'srv-t 2' (" + tabs.TabPages[0].Text + " | " + tabs.TabPages[1].Text + ")");
+                        var tdead = DateTime.UtcNow.AddSeconds(15);
+                        while (DateTime.UtcNow < tdead && (mf.TermStateAt(0) == Term.TermState.Connecting || mf.TermStateAt(1) == Term.TermState.Connecting)) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
+                        Expect(mf.TermStateAt(0) == Term.TermState.Failed && mf.TermStateAt(1) == Term.TermState.Failed,
+                               "terminal: kết nối bị từ chối → trạng thái Lỗi (" + mf.TermStateAt(0) + "," + mf.TermStateAt(1) + ")");
+                        Application.DoEvents(); mf.PerformLayout();
+                        var tool = mf.TerminalToolbar;
+                        Expect(tool != null && tool.Items["tb-new"].Enabled && tool.Items["tb-dup"].Enabled && tool.Items["tb-close"].Enabled && tool.Items["tb-closeothers"].Enabled,
+                               "terminal: thanh công cụ bật Phiên mới / Nhân đôi / Đóng / Đóng các phiên khác khi có 2 phiên");
+                        Expect(tool.Items["tb-reconnect"].Enabled, "terminal: phiên lỗi → nút Kết nối lại bật");
+                        Expect(FindClipped(mf).Count == 0, "terminal: thanh công cụ + thanh tab không bị cắt");
+
+                        // Vẽ: chấm đỏ (lỗi) và nút × có nét xám đậm
+                        using (var bmp = new System.Drawing.Bitmap(tabs.Width, tabs.Height))
+                        {
+                            tabs.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, tabs.Width, tabs.Height));
+                            var r0 = tabs.GetTabRect(0);
+                            var dc = TabStrip.DotRect(r0);
+                            var px = bmp.GetPixel(dc.Left + dc.Width / 2, dc.Top + dc.Height / 2);
+                            Expect(px.R > 190 && px.G < 120 && px.B < 120, "terminal: chấm trạng thái Lỗi vẽ màu đỏ (" + px.R + "," + px.G + "," + px.B + ")");
+                            var cr = TabStrip.CloseRect(r0);
+                            int dark = 0;
+                            for (int yy = cr.Top; yy < cr.Bottom; yy++) for (int xx = cr.Left; xx < cr.Right; xx++) { var q = bmp.GetPixel(xx, yy); if (q.R < 170 && q.G < 170 && q.B < 170) dark++; }
+                            Expect(dark >= 6, "terminal: nút × được vẽ trên tab (" + dark + " điểm ảnh đậm)");
+                        }
+                        var c0 = TabStrip.CloseRect(tabs.GetTabRect(0));
+                        Expect(TabStrip.CloseHit(tabs, new System.Drawing.Point(c0.Left + 7, c0.Top + 7)) == 0 && TabStrip.CloseHit(tabs, new System.Drawing.Point(c0.Left - 40, c0.Top + 7)) == -1,
+                               "terminal: bấm đúng vào × mới tính là đóng, bấm chỗ khác trên tab thì không");
+
+                        // Đổi tên
+                        mf.RenameTerminalForTest(tabs.TabPages[1], "deploy");
+                        Expect(tabs.TabPages[1].Text == "deploy", "terminal: đổi tên phiên → 'deploy' (" + tabs.TabPages[1].Text + ")");
+                        mf.RenameTerminalForTest(tabs.TabPages[1], "");
+                        Expect(tabs.TabPages[1].Text.StartsWith("srv-t 2"), "terminal: xóa tên tự đặt → về tên mặc định");
+
+                        // Đóng phiên ĐANG kết nối phải hỏi; từ chối thì giữ nguyên; đồng ý thì đóng
+                        mf.DebugSetStateAt(0, Term.TermState.Connected);
+                        tabs.SelectedIndex = 0;
+                        answer = false; asked.Clear();
+                        mf.RequestCloseForTest(tabs.TabPages[0]);
+                        Expect(asked.Count == 1 && tabs.TabCount == 2 && asked[0].Contains("SIGHUP"), "terminal: đóng phiên đang kết nối → hỏi xác nhận (nêu SIGHUP); chọn Không → giữ phiên");
+                        Expect(mf.ConnectedTerminalCount() == 1, "terminal: đếm đúng số phiên đang kết nối (" + mf.ConnectedTerminalCount() + ")");
+                        mf.Close(); Application.DoEvents();
+                        Expect(!mf.IsDisposed && asked.Count == 2 && asked[1].Contains("1 phiên"), "terminal: thoát khi còn phiên đang nối → hỏi, chọn Không thì không thoát");
+                        answer = true;
+                        mf.CloseOthersForTest(tabs.TabPages[0]);
+                        Expect(tabs.TabCount == 1, "terminal: Đóng các phiên khác (phiên khác đã lỗi → đóng luôn, không hỏi) → còn 1 (" + tabs.TabCount + ")");
+                        asked.Clear();
+                        mf.RequestCloseForTest(tabs.TabPages[0]);
+                        Expect(asked.Count == 1 && tabs.TabCount == 0 && mf.HintVisible(Section.Terminal), "terminal: đồng ý đóng → phiên đóng, mục Terminal hiện lại hướng dẫn");
+                        // Phiên đã thoát/lỗi đóng thẳng, không hỏi
+                        mf.OpenTerminalForTest(th);
+                        mf.DebugSetStateAt(0, Term.TermState.Ended);
+                        asked.Clear();
+                        mf.RequestCloseForTest(tabs.TabPages[0]);
+                        Expect(asked.Count == 0 && tabs.TabCount == 0, "terminal: phiên đã thoát → đóng thẳng, không hỏi");
+                    }
+                }
+                finally { HostStore.DirOverride = null; try { Directory.Delete(tmpTerm, true); } catch { } }
 
                 // ---- Cảnh báo: thẻ đỏ khi có cảnh báo ----
                 Func<bool, int> redBorder = withAlert =>

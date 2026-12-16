@@ -23,7 +23,15 @@ Bố cục kiểu NeoServer: **thanh bên** liệt kê server, **tab** bên ph�
 ### Terminal SSH
 
 **Nhấp đúp** một server ở thanh bên (hoặc chọn rồi bấm *Terminal*) → mở tab terminal mới, kết nối ngay.
-Mở được nhiều tab, kể cả nhiều phiên tới cùng một server. Đóng tab: chuột giữa hoặc chuột phải vào tiêu đề.
+Mở được **nhiều phiên cùng lúc**, kể cả nhiều phiên tới cùng một server (đặt tên `web`, `web 2`, `web 3`…; mỗi phiên một kết nối SSH riêng).
+
+- **Thanh tab:** mỗi tab có **chấm trạng thái** (cam = đang nối, xanh = đã nối, xám = shell đã thoát, đỏ = lỗi/mất kết nối) và nút **×**.
+  Chọn tab của server nào thì cột server nhảy theo server đó.
+- **Thanh công cụ** trên tab: **＋ Phiên mới** (`Ctrl+Shift+T`) · **⧉ Nhân đôi** · **✎ Đổi tên** · **↻ Kết nối lại** · **✕ Đóng phiên** (`Ctrl+Shift+W`) · **Đóng các phiên khác**.
+  Chuột phải vào tab có cùng các mục; chuột giữa = đóng.
+- **Đóng (kill) phiên đang kết nối thì hỏi xác nhận** — shell và mọi tiến trình đang chạy trong phiên bị ngắt (server gửi SIGHUP); phiên khác không ảnh hưởng.
+  Phiên đã thoát/lỗi đóng thẳng, không hỏi. Thoát app khi còn phiên đang nối cũng hỏi.
+- Shell thoát (`exit`, bị kill, mất mạng) → báo ngay trong terminal; nhấn `Enter` (hoặc **↻ Kết nối lại**) để nối lại, giữ nguyên lịch sử cuộn.
 
 | Thao tác | Phím |
 |---|---|
