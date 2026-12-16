@@ -35,6 +35,10 @@ namespace TreSSH.Monitor
         /// Có cảnh báo mới (hoặc đã ổn) — cửa sổ chính dùng để hiện thông báo ở khay hệ thống.
         public event Action<AlertEvent> AlertRaised;
 
+        /// Nhấp đúp vào thẻ một server → cửa sổ chính mở tab Tiến trình của server đó.
+        public event Action<HostInfo> ProcessesRequested;
+        readonly ToolTip _tip = new ToolTip();
+
         // Để selftest CI kiểm tra bố cục (toolbar trên, thẻ giữa, nhật ký dưới).
         internal Control ToolbarPanel { get; private set; }
         internal Control LogPanel { get; private set; }
@@ -124,6 +128,8 @@ namespace TreSSH.Monitor
             var e = new Entry { Host = h, Signature = sig, Card = new MetricCard(h.Display + "   " + h.Username + "@" + h.Host) };
             try { e.Poller = new MetricsPoller(SshAuth.Build(h)); }
             catch (Exception ex) { e.Card.Apply(new HostMetric { Error = ex.Message }); }   // vd file key bị mất
+            e.Card.DoubleClick += (a, b) => { var handler = ProcessesRequested; if (handler != null) handler(h); };
+            _tip.SetToolTip(e.Card, "Nhấp đúp để xem danh sách tiến trình của " + h.Display);
             _entries[h.Id] = e;
         }
 
@@ -223,6 +229,7 @@ namespace TreSSH.Monitor
                 _disposed = true;
                 _timer.Stop(); _timer.Dispose();
                 foreach (var id in _entries.Keys.ToList()) Remove(id);
+                _tip.Dispose();
             }
             base.Dispose(disposing);
         }

@@ -2,6 +2,7 @@
 // (xem target NhungDll trong .csproj) — nhờ vậy phát hành chỉ một file TreSSH.exe.
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
 
@@ -167,6 +168,86 @@ namespace TreSSH
                     Expect(!snap.Sound && !snap.OfflineOn && snap.CpuOn, "hộp thoại: các ô bật/tắt giữ nguyên");
                     Expect(snap.DurationSec == 120, "hộp thoại: thời gian lạ (100s) chọn mức gần nhất = 120s (" + snap.DurationSec + ")");
                 }
+
+                // ---- Tiến trình: bảng, sắp xếp, lọc, nút dừng ----
+                Func<Monitor.ProcSnapshot> sample = () =>
+                {
+                    var sn = new Monitor.ProcSnapshot { MemTotalKb = 8000000 };
+                    Action<int, string, char, double, long, string, string> add = (pid, user, st, cpu, rss, start, args) =>
+                        sn.Procs.Add(new Monitor.ProcInfo { Pid = pid, User = user, State = st, Cpu = cpu, RssKb = rss, MemPct = rss * 100.0 / 8000000, ElapsedSec = 3725, StartTicks = start, Args = args });
+                    add(1, "root", 'S', 0.0, 12000, "4", "/sbin/init splash");
+                    add(2, "root", 'S', 0.0, 0, "5", "[kthreadd]");
+                    add(812, "www-data", 'R', 37.5, 80000, "99120", "nginx: worker process");
+                    add(4401, "postgres", 'S', 2.3, 400000, "55501", "/usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main");
+                    add(999, "bob", 'Z', 0.0, 0, "77", "[sh] <defunct>");
+                    add(1500, "root", 'S', 0.0, 9000, "88", "sshd: root@pts/0");
+                    return sn;
+                };
+                using (var pp = new Monitor.ProcessPage("srv-test", null) { Width = 1100, Height = 700 })
+                {
+                    pp.CreateControl();
+                    pp.ApplySnapshot(sample());
+                    pp.PerformLayout();
+                    var lv = pp.List;
+                    Expect(pp.ToolbarPanel.Top == 0 && pp.ToolbarPanel.Width == 1100, "tiến trình · bố cục: thanh công cụ ở trên cùng");
+                    Expect(lv.Top >= pp.ToolbarPanel.Bottom - 1 && lv.Bottom <= 700 - 20 && lv.Height > 300, "tiến trình · bố cục: bảng ở giữa, chừa chỗ cho thanh trạng thái (" + lv.Top + ".." + lv.Bottom + ")");
+                    Expect(lv.Items.Count == 5, "ẩn luồng kernel: 6 tiến trình còn 5 dòng (" + lv.Items.Count + ")");
+                    Expect(lv.Items.Count > 0 && ((Monitor.ProcInfo)lv.Items[0].Tag).Pid == 812, "mặc định sắp theo CPU giảm dần: nginx 37.5% đứng đầu");
+                    Expect(lv.Columns[2].Text.Contains("▼"), "tiêu đề cột CPU có mũi tên sắp xếp");
+
+                    pp.HideKernelBox.Checked = false;
+                    Expect(lv.Items.Count == 6, "bỏ ẩn kernel → đủ 6 dòng (" + lv.Items.Count + ")");
+                    pp.HideKernelBox.Checked = true;
+
+                    pp.FilterBox.Text = "postgres";
+                    Expect(lv.Items.Count == 1 && ((Monitor.ProcInfo)lv.Items[0].Tag).Pid == 4401, "lọc theo tên 'postgres' → 1 dòng");
+                    pp.FilterBox.Text = "4401";
+                    Expect(lv.Items.Count == 1, "lọc theo PID 4401 → 1 dòng");
+                    pp.FilterBox.Text = "WWW-DATA";
+                    Expect(lv.Items.Count == 1, "lọc theo người dùng, không phân biệt hoa thường");
+                    pp.FilterBox.Text = "";
+                    Expect(lv.Items.Count == 5, "xóa bộ lọc → trở lại 5 dòng");
+
+                    // Chọn dòng → nút dừng bật; làm mới (đổi thứ tự/giá trị) → lựa chọn phải được giữ nguyên
+                    Func<int, int> idx = pid => { for (int i = 0; i < lv.Items.Count; i++) if (((Monitor.ProcInfo)lv.Items[i].Tag).Pid == pid) return i; return -1; };
+                    Expect(!pp.TermButton.Enabled && !pp.KillButton.Enabled, "chưa chọn dòng nào → 2 nút dừng bị khóa");
+                    lv.Items[idx(812)].Selected = true;
+                    Expect(pp.TermButton.Enabled && pp.KillButton.Enabled, "chọn nginx → 2 nút dừng bật");
+                    var s2 = sample();
+                    s2.Procs.First(x => x.Pid == 812).Cpu = 1.0;                      // đổi thứ tự sắp xếp
+                    s2.Procs.First(x => x.Pid == 4401).Cpu = 88.0;
+                    pp.ApplySnapshot(s2);
+                    Expect(lv.SelectedItems.Count == 1 && ((Monitor.ProcInfo)lv.SelectedItems[0].Tag).Pid == 812, "làm mới (đổi thứ tự) vẫn giữ nguyên dòng đang chọn");
+                    Expect(((Monitor.ProcInfo)lv.Items[0].Tag).Pid == 4401, "thứ tự mới theo CPU: postgres 88% lên đầu");
+
+                    // Chọn dòng không được phép dừng → nút bị khóa
+                    lv.Items[idx(1)].Selected = true;
+                    Expect(!pp.TermButton.Enabled && !pp.KillButton.Enabled, "chọn PID 1 (init) → nút dừng bị khóa");
+                    lv.Items[idx(999)].Selected = true;
+                    Expect(!pp.TermButton.Enabled, "chọn tiến trình zombie → nút dừng bị khóa");
+                    pp.HideKernelBox.Checked = false;
+                    lv.Items[idx(2)].Selected = true;
+                    Expect(!pp.TermButton.Enabled, "chọn luồng kernel → nút dừng bị khóa");
+
+                    // Lỗi kết nối: giữ nguyên bảng cũ, không xóa trắng
+                    int before = lv.Items.Count;
+                    pp.ApplySnapshot(new Monitor.ProcSnapshot { Error = "Connection refused", Unreachable = true });
+                    Expect(lv.Items.Count == before, "đo lỗi → giữ nguyên bảng cũ (" + before + " dòng)");
+                }
+
+                string whyNot;
+                Expect(!Monitor.ProcessPage.CanKill(null, out whyNot) && whyNot != null, "CanKill: chưa chọn → từ chối kèm lý do");
+                Expect(Monitor.ProcessPage.CanKill(new Monitor.ProcInfo { Pid = 812, Args = "nginx", RssKb = 100 }, out whyNot), "CanKill: tiến trình thường → cho phép");
+                Expect(!Monitor.ProcessPage.CanKill(new Monitor.ProcInfo { Pid = 1, Args = "init", RssKb = 100 }, out whyNot) && whyNot.Contains("PID 1"), "CanKill: PID 1 → từ chối");
+                Expect(!Monitor.ProcessPage.CanKill(new Monitor.ProcInfo { Pid = 5, Args = "x", State = 'Z' }, out whyNot) && whyNot.Contains("zombie"), "CanKill: zombie → từ chối + giải thích");
+
+                var victim = new Monitor.ProcInfo { Pid = 4401, User = "postgres", Args = "/usr/lib/postgresql/16/bin/postgres -D /data", RssKb = 100 };
+                var txtTerm = Monitor.ProcessPage.ConfirmText("db-prod", victim, Monitor.ProcessKiller.Term);
+                var txtKill = Monitor.ProcessPage.ConfirmText("db-prod", victim, Monitor.ProcessKiller.Kill);
+                Expect(txtTerm.Contains("db-prod") && txtTerm.Contains("4401") && txtTerm.Contains("postgres") && txtTerm.Contains("-D /data"), "hộp xác nhận nêu rõ server, PID, người dùng, dòng lệnh");
+                Expect(txtKill.Contains("NGAY LẬP TỨC") && !txtTerm.Contains("NGAY LẬP TỨC"), "SIGKILL có cảnh báo mất dữ liệu, SIGTERM thì không");
+                Expect(!txtTerm.Contains("sshd"), "tiến trình thường không có cảnh báo sshd");
+                Expect(Monitor.ProcessPage.ConfirmText("s", new Monitor.ProcInfo { Pid = 1500, User = "root", Args = "sshd: root@pts/0", RssKb = 1 }, Monitor.ProcessKiller.Term).Contains("MẤT KẾT NỐI SSH"), "dừng sshd → cảnh báo có thể mất kết nối SSH");
                 return _selfFail == 0 ? 0 : 1;
             }
             catch (Exception ex)

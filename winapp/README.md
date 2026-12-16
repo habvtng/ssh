@@ -73,6 +73,36 @@ Cấu hình lưu ở `%APPDATA%\TreSSH\alerts.json` (file hỏng → dùng mặc
 > Đóng tab hoặc đóng app = ngừng giám sát, không có cảnh báo nào. Đây chưa phải dịch vụ chạy nền.
 > Windows bật **Focus Assist / Không làm phiền** có thể ẩn thông báo ở khay (nhật ký và viền đỏ vẫn có).
 
+### Tiến trình + nút dừng (kill)
+
+Mở bằng một trong các cách: nút **Tiến trình** ở thanh bên, chuột phải một server → *Xem tiến trình*, hoặc
+**nhấp đúp vào thẻ** server ở tab Giám sát. Mỗi server một tab (mở lại sẽ chuyển tới tab cũ).
+
+Bảng kiểu `top`: PID, người dùng, **CPU % tức thời**, RAM %, RAM, thời gian chạy, trạng thái (R chạy · S ngủ ·
+D chờ I/O · Z zombie), dòng lệnh đầy đủ. Bấm tiêu đề cột để sắp xếp (mặc định CPU giảm dần), ô **Lọc** theo tên/PID/người
+dùng, tự làm mới mỗi 3 giây (giữ nguyên dòng đang chọn và vị trí cuộn). CPU 100% = đầy một lõi (như `top`); tiến trình
+nhiều luồng có thể vượt 100%. Luồng kernel (`[kworker/…]`) mặc định được ẩn.
+
+**Dừng tiến trình** — chọn dòng rồi bấm nút, chuột phải, hoặc phím `Delete`:
+
+| | Tín hiệu | Khi nào dùng |
+|---|---|---|
+| **Dừng (SIGTERM)** | 15 | Cách khuyên dùng: nhờ tiến trình tự thoát gọn gàng. Sau 1,2s app kiểm tra thật sự đã thoát chưa; nếu chưa sẽ báo để Bố cân nhắc *Buộc dừng* |
+| **Buộc dừng (SIGKILL)** | 9 | Giết tức thì, tiến trình không kịp lưu dữ liệu/dọn dẹp. Chỉ dùng khi SIGTERM không có tác dụng |
+
+Các chốt an toàn (kill là thao tác phá hoại trên server thật):
+
+- Hộp xác nhận nêu rõ **server, PID, người dùng, dòng lệnh**; nút mặc định là **Không**. SIGKILL có thêm cảnh báo mất dữ liệu.
+- Chỉ dừng **một** tiến trình mỗi lần (không chọn nhiều để tránh bấm nhầm hàng loạt).
+- **Cấm** dừng PID 1, luồng kernel, và zombie (đã chết, chỉ tiến trình cha dọn được). Dừng `sshd` có cảnh báo riêng
+  (có thể mất kết nối SSH tới server).
+- **Chống nhầm do PID bị tái sử dụng:** danh sách đã cũ vài giây thì PID có thể thuộc tiến trình khác. Lệnh kill so
+  *thời điểm khởi động* của tiến trình ngay trên server **trước khi** kill; không khớp thì từ chối ("PID này đã được giao cho
+  tiến trình khác"). Đã kiểm chứng trên server thật: tiến trình không bị giết nhầm.
+- Không đủ quyền (tiến trình thuộc người khác): báo rõ và hướng dẫn đăng nhập bằng root. App **không** tự dùng `sudo`.
+
+Yêu cầu server Linux có lệnh `ps` (busybox hoặc procps — Debian/Ubuntu tối giản cần `apt install procps`).
+
 ### Tab File (2 khung)
 
 1. **Server → Quản lý server**: thêm server (mật khẩu hoặc file private key + passphrase).
@@ -105,10 +135,10 @@ dotnet build -c Release        # → bin/Release/net45/TreSSH.exe
 ### Kiểm thử
 
 ```bash
-# 116 ca: parser terminal + phân tích số đo + bộ máy cảnh báo (đồng hồ giả lập) (chạy được trên macOS/Linux, không cần server)
+# 163 ca: parser terminal + số đo + bộ máy cảnh báo (đồng hồ giả lập) + tiến trình/kill (chạy được trên macOS/Linux, không cần server)
 dotnet run --project winapp.tests
 
-# 35 ca tích hợp với sshd THẬT: terminal (lệnh, màu, tiếng Việt, đổi cỡ cửa sổ, exit) + SFTP + copy 4 chiều + đo CPU/RAM/mạng/đĩa + cảnh báo với số đo thật
+# 55 ca tích hợp với sshd THẬT: terminal (lệnh, màu, tiếng Việt, đổi cỡ cửa sổ, exit) + SFTP + copy 4 chiều + đo CPU/RAM/mạng/đĩa + cảnh báo + liệt kê/dừng tiến trình thật
 docker run -d --name tre-sshd -p 2299:22 alpine:3.20 sh -c "apk add --no-cache openssh openssh-sftp-server bash >/dev/null \
   && ssh-keygen -A >/dev/null && echo 'root:treTest123' | chpasswd \
   && sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin yes/; s/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config \
@@ -145,12 +175,19 @@ CI: [`.github/workflows/windows-csharp.yml`](../.github/workflows/windows-csharp
   `printf "%.0f"` vì `mawk 1.3.3` (Ubuntu 18.04) in số ≥ 2³¹ ra dạng khoa học. Đã chạy script trên busybox awk,
   mawk 1.3.3 và 1.3.4. Số đọc bằng `InvariantCulture` (Windows tiếng Việt dùng dấu phẩy thập phân). Script ghép bằng
   `"\n"` tường minh, không dùng chuỗi nguyên văn nhiều dòng (checkout CRLF trên Windows sẽ làm hỏng script).
+- **Tiến trình** (`Monitor/ProcessInfo.cs`, `ProcessClient.cs`, `ProcessPage.cs`): CPU% lấy từ chênh lệch `utime+stime`
+  của `/proc/PID/stat` giữa 2 mẫu cách ~0,5s (KHÔNG dùng cột `%CPU` của `ps` — đó là trung bình từ lúc khởi động, không
+  khớp `top`). `/proc/PID/stat` có `comm` chứa dấu cách/ngoặc nên tách theo dấu `)` **cuối cùng**. Tên + dòng lệnh +
+  RSS lấy từ `ps` (procps dùng `-ewwo pid=,user:32=,…`, busybox dùng cú pháp đơn giản — script tự thử cả hai; đã chạy trên
+  busybox, procps-ng 3.3.12 và 4.0.2). `ProcInfo.Name` bỏ dấu `:` thừa (`nginx: worker` → `nginx`) — không thì cảnh báo
+  khi dừng `sshd` không bao giờ khớp. `ProcessKiller.BuildCommand` từ chối PID ≤ 1, tín hiệu khác 15/9 và `startTicks`
+  không phải toàn chữ số (giá trị này nhúng vào lệnh shell → chống chèn lệnh).
 - **Cảnh báo** (`Monitor/AlertEngine.cs`): bộ máy THUẦN logic, thời gian truyền vào (`Evaluate(id, name, metric, now)`)
   nên test được bằng đồng hồ giả lập — không cần chờ 60 giây thật. `HostMetric.Unreachable` phân biệt lỗi kết nối thật
   với "nối được nhưng không có /proc". Hằng số `HysteresisPct = 3`, `MinOfflineFailures = 2`. Icon khay phải gỡ ở
   `OnFormClosing` (`Visible = false; Dispose()`), nếu không nó nằm lại ở khay đến khi rê chuột qua.
 - **Giới hạn terminal hiện tại:** chưa có chuột cho vim/tmux (mouse reporting), chưa vẽ ký tự rộng 2 ô (CJK/emoji),
-  chưa chia pane, chưa có theme tùy chỉnh. **Giám sát** chưa có danh sách tiến trình, chưa chạy nền khi đóng tab (xem mục Cảnh báo), chưa cảnh báo theo mạng/đĩa I/O, và chưa vẽ biểu đồ lịch sử cho mạng/đĩa (chỉ CPU).
+  chưa chia pane, chưa có theme tùy chỉnh. **Giám sát** chưa chạy nền khi đóng tab (xem mục Cảnh báo), chưa cảnh báo theo mạng/đĩa I/O, và chưa vẽ biểu đồ lịch sử cho mạng/đĩa (chỉ CPU).
 - **Lỗ hổng đã biết của SSH.NET 2020.0.2:** GHSA-mggc-4xg6-vcxf và GHSA-q939-rpr3-3284 — cả hai nằm ở `ScpClient`.
   App chỉ dùng `SftpClient` + `ShellStream` nên không bị ảnh hưởng. **Đừng thêm `ScpClient`** nếu chưa nâng
   SSH.NET lên ≥ 2026.0.0 (bản đó không còn target net45 → phải bỏ ràng buộc chạy trên Windows 8/Server 2012).

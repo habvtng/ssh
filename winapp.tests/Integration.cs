@@ -176,6 +176,86 @@ namespace TreSSH.Tests
                 Check(e2.Count > 0 && e2[0].Message.Length > "Mất kết nối: ".Length, "kèm lý do lỗi thật", e2.Count > 0 ? e2[0].Message : "");
             }
 
+            Console.WriteLine("Tích hợp: danh sách tiến trình + dừng tiến trình (thật)");
+            using (var admin = new SshClient(ci()))
+            {
+                admin.Connect();
+                Func<string, int> spawn = c => int.Parse(admin.RunCommand("nohup " + c + " >/dev/null 2>&1 & echo $!").Result.Trim());
+                Func<Monitor.ProcSnapshot, int, Monitor.ProcInfo> find = (s, pid) => s.Procs.FirstOrDefault(p => p.Pid == pid);
+                var spawned = new System.Collections.Generic.List<int>();
+
+                using (var pc = new Monitor.ProcessClient(ci()))
+                {
+                    // 1) Liệt kê: thấy đúng tiến trình vừa tạo, đủ thông tin
+                    int sleepPid = spawn("sh -c 'exec sleep 777'"); spawned.Add(sleepPid);
+                    int busyPid = spawn("sh -c 'while :; do :; done'"); spawned.Add(busyPid);
+                    Thread.Sleep(1200);
+                    var s1 = pc.Snapshot();
+                    Check(s1.Ok && s1.Procs.Count > 2, "liệt kê được tiến trình", s1.Error);
+                    var sl = find(s1, sleepPid);
+                    Check(sl != null && sl.Name == "sleep" && sl.User == "root" && sl.Args.Contains("sleep 777"), "thấy tiến trình sleep: đúng tên/người dùng/dòng lệnh", sl == null ? "không thấy" : sl.Args);
+                    Check(sl != null && System.Text.RegularExpressions.Regex.IsMatch(sl.StartTicks, "^[0-9]+$") && sl.RssKb > 0 && sl.MemPct > 0, "có mã nhận dạng, RSS và RAM%");
+                    var bz = find(s1, busyPid);
+                    Check(bz != null && bz.Cpu > 50 && bz.State == 'R', "vòng lặp đốt CPU: CPU > 50% và trạng thái R", bz == null ? "không thấy" : bz.Cpu + "% " + bz.State);
+                    Check(sl != null && sl.Cpu < 5, "tiến trình ngủ: CPU ~0%", sl == null ? "" : sl.Cpu.ToString());
+                    Check(s1.MemTotalKb > 0, "đọc được tổng RAM");
+
+                    // 2) SIGTERM: dừng đúng tiến trình
+                    var r = pc.Kill(sleepPid, sl.StartTicks, Monitor.ProcessKiller.Term);
+                    Check(r.Outcome == Monitor.KillOutcome.Ok, "SIGTERM tiến trình sleep → thành công", r.Message);
+                    Thread.Sleep(800);
+                    Check(find(pc.Snapshot(), sleepPid) == null, "tiến trình đã biến mất khỏi danh sách");
+
+                    // 3) Dừng lại lần nữa → báo đã mất, không lỗi lạ
+                    r = pc.Kill(sleepPid, sl.StartTicks, Monitor.ProcessKiller.Term);
+                    Check(r.Outcome == Monitor.KillOutcome.Gone, "dừng tiến trình đã chết → 'Gone'", r.Outcome + ": " + r.Message);
+
+                    // 4) CHỐNG NHẦM PID: mã nhận dạng không khớp → từ chối, tiến trình KHÔNG bị giết
+                    int victim = spawn("sh -c 'exec sleep 778'"); spawned.Add(victim);
+                    Thread.Sleep(500);
+                    var vs = find(pc.Snapshot(), victim);
+                    r = pc.Kill(victim, "1", Monitor.ProcessKiller.Kill);
+                    Check(r.Outcome == Monitor.KillOutcome.Changed, "mã nhận dạng sai (PID bị tái sử dụng) → 'Changed', không giết", r.Outcome + ": " + r.Message);
+                    Check(find(pc.Snapshot(), victim) != null, "tiến trình vẫn sống sau lần kill bị từ chối");
+                    r = pc.Kill(victim, vs.StartTicks, Monitor.ProcessKiller.Kill);
+                    Check(r.Outcome == Monitor.KillOutcome.Ok, "mã nhận dạng đúng → giết được", r.Message);
+
+                    // 5) Tiến trình phớt lờ SIGTERM: SIGTERM không đủ, SIGKILL mới được
+                    int stubborn = spawn("sh -c 'trap \"\" TERM; while :; do sleep 1; done'"); spawned.Add(stubborn);
+                    Thread.Sleep(700);
+                    var st = find(pc.Snapshot(), stubborn);
+                    r = pc.Kill(stubborn, st.StartTicks, Monitor.ProcessKiller.Term);
+                    Check(r.Outcome == Monitor.KillOutcome.Ok, "gửi SIGTERM tới tiến trình cứng đầu → gửi được", r.Message);
+                    Thread.Sleep(1500);
+                    Check(find(pc.Snapshot(), stubborn) != null, "…nhưng nó phớt lờ, vẫn sống (đúng như UI sẽ báo 'chưa thoát')");
+                    r = pc.Kill(stubborn, st.StartTicks, Monitor.ProcessKiller.Kill);
+                    Thread.Sleep(800);
+                    Check(r.Outcome == Monitor.KillOutcome.Ok && find(pc.Snapshot(), stubborn) == null, "SIGKILL → chết hẳn", r.Message);
+
+                    // 6) PID 1 bị từ chối ngay từ phía client
+                    r = pc.Kill(1, "1", Monitor.ProcessKiller.Kill);
+                    Check(r.Outcome == Monitor.KillOutcome.Failed && r.Message.Contains("PID 1"), "từ chối dừng PID 1", r.Message);
+                    Check(find(pc.Snapshot(), 1) != null, "PID 1 vẫn còn nguyên");
+                }
+
+                // 7) Người dùng thường không được dừng tiến trình của root
+                var mk = admin.RunCommand("adduser -D -s /bin/sh bob && echo 'bob:BobTest456' | chpasswd");
+                Check(mk.ExitStatus == 0, "tạo user thường 'bob' để thử quyền", mk.Error);
+                int rootProc = spawn("sh -c 'exec sleep 779'"); spawned.Add(rootProc);
+                Thread.Sleep(500);
+                using (var bobc = new Monitor.ProcessClient(new ConnectionInfo(host, port, "bob", new PasswordAuthenticationMethod("bob", "BobTest456"))))
+                {
+                    var sb = bobc.Snapshot();
+                    var target = find(sb, rootProc);
+                    Check(sb.Ok && target != null, "bob xem được tiến trình của root", sb.Error);
+                    var rb = bobc.Kill(rootProc, target.StartTicks, Monitor.ProcessKiller.Term);
+                    Check(rb.Outcome == Monitor.KillOutcome.Denied, "bob dừng tiến trình của root → 'Denied' + hướng dẫn", rb.Outcome + ": " + rb.Message);
+                    Check(find(bobc.Snapshot(), rootProc) != null, "tiến trình của root không bị ảnh hưởng");
+                }
+
+                foreach (var pid in spawned) admin.RunCommand("kill -9 " + pid + " 2>/dev/null");
+            }
+
             Console.WriteLine(_fail == 0 ? "\nTÍCH HỢP: TẤT CẢ ĐẠT" : "\nTÍCH HỢP: " + _fail + " HỎNG");
             return _fail == 0 ? 0 : 1;
         }

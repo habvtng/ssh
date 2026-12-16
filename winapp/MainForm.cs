@@ -42,6 +42,7 @@ namespace TreSSH
             mServer.DropDownItems.AddRange(new ToolStripItem[] {
                 new ToolStripMenuItem("Mở terminal", null, (s, e) => OpenTerminalForSelected()),
                 new ToolStripMenuItem("Giám sát CPU / RAM", null, (s, e) => OpenMonitor()),
+                new ToolStripMenuItem("Tiến trình của server đã chọn", null, (s, e) => OpenProcessesForSelected()),
                 new ToolStripMenuItem("Quản lý server…", null, (s, e) => ManageHosts()),
                 new ToolStripSeparator(),
                 new ToolStripMenuItem("Thoát", null, (s, e) => Close()) });
@@ -57,12 +58,26 @@ namespace TreSSH
             var sideBtns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 70, Padding = new Padding(4) };
             var btnOpen = new Button { Text = "Terminal", AutoSize = true };
             var btnMon = new Button { Text = "Giám sát", AutoSize = true };
+            var btnProc = new Button { Text = "Tiến trình", AutoSize = true };
             var btnMgr = new Button { Text = "Quản lý…", AutoSize = true };
             btnOpen.Click += (s, e) => OpenTerminalForSelected();
             btnMon.Click += (s, e) => OpenMonitor();
+            btnProc.Click += (s, e) => OpenProcessesForSelected();
             btnMgr.Click += (s, e) => ManageHosts();
-            sideBtns.Controls.AddRange(new Control[] { btnOpen, btnMon, btnMgr });
+            sideBtns.Controls.AddRange(new Control[] { btnOpen, btnMon, btnProc, btnMgr });
             _serverList.DoubleClick += (s, e) => OpenTerminalForSelected();
+            _serverList.MouseDown += (s, e) =>
+            {
+                // Chuột phải chọn luôn dòng dưới con trỏ (ListBox mặc định không làm vậy) rồi hiện menu.
+                if (e.Button != MouseButtons.Right) return;
+                int i = _serverList.IndexFromPoint(e.Location);
+                if (i < 0) return;
+                _serverList.SelectedIndex = i;
+                var m = new ContextMenuStrip();
+                m.Items.Add("Mở terminal", null, (a, b) => OpenTerminalForSelected());
+                m.Items.Add("Xem tiến trình", null, (a, b) => OpenProcessesForSelected());
+                m.Show(_serverList, e.Location);
+            };
             _serverList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { OpenTerminalForSelected(); e.Handled = true; } };
             side.Controls.Add(_serverList);
             side.Controls.Add(head);
@@ -126,12 +141,45 @@ namespace TreSSH
             if (_monitorTab != null && _tabs.TabPages.Contains(_monitorTab)) { _tabs.SelectedTab = _monitorTab; return; }
             _monitor = new MonitorPage();
             _monitor.AlertRaised += OnAlert;
+            _monitor.ProcessesRequested += OpenProcesses;
             _monitorTab = new TabPage("📊 Giám sát");
             _monitorTab.Controls.Add(_monitor);
             _tabs.TabPages.Add(_monitorTab);
             _tabs.SelectedTab = _monitorTab;
             _monitor.SetHosts(_hosts);
             _status.Text = "Đang đo CPU/RAM " + _hosts.Count + " server";
+        }
+
+        // ---------- Tiến trình ----------
+
+        void OpenProcessesForSelected()
+        {
+            var h = _serverList.SelectedItem as HostInfo;
+            if (h == null)
+            {
+                _status.Text = _hosts.Count == 0 ? "Chưa có server — thêm ở Server → Quản lý server." : "Chọn một server ở thanh bên trước.";
+                return;
+            }
+            OpenProcesses(h);
+        }
+
+        void OpenProcesses(HostInfo h)
+        {
+            // Mỗi server một tab: mở lại thì chuyển tới tab cũ thay vì tạo thêm kết nối.
+            foreach (TabPage existing in _tabs.TabPages)
+                if (existing.Tag is ProcessPage && ((ProcessPage)existing.Tag).ServerId == h.Id) { _tabs.SelectedTab = existing; return; }
+
+            ProcessClient client;
+            try { client = new ProcessClient(SshAuth.Build(h)); }
+            catch (Exception ex) { MessageBox.Show("Không dựng được thông tin đăng nhập: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+
+            var page = new TabPage("⚙ Tiến trình — " + h.Display) { Padding = new Padding(0) };
+            var view = new ProcessPage(h.Display, client) { ServerId = h.Id };
+            page.Tag = view;
+            page.Controls.Add(view);
+            _tabs.TabPages.Add(page);
+            _tabs.SelectedTab = page;
+            _status.Text = "Đã mở danh sách tiến trình của " + h.Display;
         }
 
         // ---------- Thông báo cảnh báo (khay hệ thống) ----------

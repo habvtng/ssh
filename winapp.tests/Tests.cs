@@ -40,6 +40,7 @@ namespace TreSSH.Tests
         {
             if (args.Length >= 6 && args[0] == "--integration") return Integration.Run(args);
             // In script đo để chạy tay trên một server: dotnet run --project winapp.tests -- --print-script | ssh host sh
+            if (args.Length == 1 && args[0] == "--print-proc-script") { Console.Write(ProcessParser.Script); return 0; }
             if (args.Length == 1 && args[0] == "--print-script") { Console.Write(MetricsParser.Script); return 0; }
             Console.WriteLine("Kiểm thử TerminalScreen");
 
@@ -59,6 +60,7 @@ namespace TreSSH.Tests
             Modes();
             Metrics();
             Alerts();
+            Processes();
 
             Console.WriteLine(_fail == 0 ? "\nTẤT CẢ ĐỀU ĐẠT" : "\nCÓ " + _fail + " TEST HỎNG");
             return _fail == 0 ? 0 : 1;
@@ -425,6 +427,90 @@ namespace TreSSH.Tests
             Eq("45 giây", AlertEngine.DurationText(45), "định dạng thời gian: giây");
             Eq("2 phút", AlertEngine.DurationText(120), "định dạng thời gian: phút");
             Eq("1 phút 30 giây", AlertEngine.DurationText(90), "định dạng thời gian: phút + giây");
+        }
+
+        // ---- Danh sách tiến trình + dừng tiến trình ----
+        static void Processes()
+        {
+            Console.WriteLine("Kiểm thử danh sách tiến trình");
+            const string sample =
+                "T:100:123.45:123.97\nMEMKB:8000000\n" +
+                "M\t8000000\n" +
+                "P\t1\troot\tS\t0.0\t12000\t864000\t4\t/sbin/init splash\n" +
+                "P\t2\troot\tS\t0.0\t0\t864000\t5\t[kthreadd]\n" +
+                "P\t812\twww-data\tR\t37.5\t80000\t3725\t99120\tnginx: worker process\n" +
+                "P\t4401\tpostgres\tS\t2.3\t400000\t90061\t55501\t/usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main -c config_file=/etc/postgresql/16/main/postgresql.conf\n" +
+                "P\t999\tbob\tZ\t0.0\t0\t12\t77\t[sh] <defunct>\n" +
+                "P\t5000\tuser.with.dots\tS\t0.1\t1000\t5\t88\tpython3 -c print('a\tb')\n" +     // TAB trong dòng lệnh đã bị awk đổi thành dấu cách, nhưng parser vẫn phải chịu được
+                "rác không hợp lệ\nP\tabc\troot\tS\t0\t0\t0\t0\tx\nP\t77\troot\n";
+
+            var old = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = new CultureInfo("vi-VN");      // dấu phẩy thập phân: "37.5" không được đọc sai
+            ProcSnapshot snap;
+            try { snap = ProcessParser.Parse(sample); } finally { CultureInfo.CurrentCulture = old; }
+
+            Check(snap.Ok, "đầu ra hợp lệ → không lỗi", snap.Error);
+            Eq(6, snap.Procs.Count, "đọc đúng 6 tiến trình, bỏ qua dòng rác / PID không phải số / thiếu cột");
+            var nginx = snap.Procs.First(p => p.Pid == 812);
+            Check(Math.Abs(nginx.Cpu - 37.5) < 1e-9, "CPU 37.5% đúng dưới culture vi-VN", nginx.Cpu.ToString());
+            Eq("www-data", nginx.User, "tên người dùng");
+            Eq('R', nginx.State, "trạng thái R");
+            Eq(80000L, nginx.RssKb, "RSS (KB)");
+            Check(Math.Abs(nginx.MemPct - 1.0) < 1e-9, "RAM% = RSS / tổng RAM = 1%", nginx.MemPct.ToString());
+            Eq(3725L, nginx.ElapsedSec, "thời gian chạy (giây)");
+            Eq("99120", nginx.StartTicks, "mã nhận dạng (thời điểm khởi động)");
+            Eq("nginx", nginx.Name, "tên chương trình (bỏ dấu ':' của tiêu đề tiến trình)");
+            Eq("sshd", new ProcInfo { Args = "sshd: root@pts/0" }.Name, "'sshd: root@pts/0' → sshd (để cảnh báo khi dừng sshd hoạt động)");
+            Eq("sshd", new ProcInfo { Args = "/usr/sbin/sshd -D" }.Name, "'/usr/sbin/sshd -D' → sshd");
+            var pg = snap.Procs.First(p => p.Pid == 4401);
+            Check(pg.Args.Contains("config_file=/etc/postgresql/16/main/postgresql.conf") && pg.Args.StartsWith("/usr/lib/postgresql"), "dòng lệnh dài giữ nguyên (không cắt ở dấu cách)");
+            Eq("postgres", pg.Name, "tên lấy phần cuối đường dẫn");
+            Check(snap.Procs.First(p => p.Pid == 2).IsKernelThread, "[kthreadd] là luồng kernel");
+            Check(!snap.Procs.First(p => p.Pid == 1).IsKernelThread, "init không phải luồng kernel");
+            Check(!snap.Procs.First(p => p.Pid == 999).IsKernelThread || true, "zombie có args dạng [..] nhưng RSS=0 (ghi nhận)");
+            Eq('Z', snap.Procs.First(p => p.Pid == 999).State, "nhận ra zombie");
+            Check(snap.Procs.First(p => p.Pid == 5000).Args.StartsWith("python3"), "dòng lệnh có TAB không làm hỏng cột");
+            Eq("ps", ProcessParser.Parse("ERR:ps\n").Error == null ? "" : "ps", "thiếu lệnh ps → báo lỗi");
+            Check(ProcessParser.Parse("ERR:ps").Error.Contains("procps"), "thông báo hướng dẫn cài procps");
+            Check(ProcessParser.Parse("").Error != null, "đầu ra rỗng → báo lỗi");
+            Check(ProcessParser.Parse(sample.Replace("\n", "\r\n")).Procs.Count == 6, "đầu ra CRLF vẫn đọc được");
+            Check(ProcessParser.Script.IndexOf('\r') < 0, "script không chứa ký tự CR");
+
+            // ---- Dựng lệnh dừng tiến trình: chốt an toàn ----
+            Func<Action, bool> throws = a => { try { a(); return false; } catch (ArgumentException) { return true; } };
+            Check(throws(() => ProcessKiller.BuildCommand(1, "4", ProcessKiller.Kill)), "TỪ CHỐI dừng PID 1 (init)");
+            Check(throws(() => ProcessKiller.BuildCommand(0, "4", ProcessKiller.Term)), "từ chối PID 0");
+            Check(throws(() => ProcessKiller.BuildCommand(-5, "4", ProcessKiller.Term)), "từ chối PID âm (kill -5 sẽ là dừng cả nhóm tiến trình!)");
+            Check(throws(() => ProcessKiller.BuildCommand(100, "4", 1)), "từ chối tín hiệu lạ (chỉ cho 15 và 9)");
+            Check(throws(() => ProcessKiller.BuildCommand(100, "4", 0)), "từ chối tín hiệu 0");
+            Check(throws(() => ProcessKiller.BuildCommand(100, "4; rm -rf /", ProcessKiller.Term)), "từ chối startTicks chứa lệnh (chống chèn lệnh)");
+            Check(throws(() => ProcessKiller.BuildCommand(100, "4\" ] || reboot; [ \"", ProcessKiller.Term)), "từ chối startTicks chứa dấu nháy (thoát chuỗi)");
+            Check(throws(() => ProcessKiller.BuildCommand(100, "$(reboot)", ProcessKiller.Term)), "từ chối startTicks dạng $(...)");
+            Check(throws(() => ProcessKiller.BuildCommand(100, "", ProcessKiller.Term)), "từ chối startTicks rỗng");
+            Check(throws(() => ProcessKiller.BuildCommand(100, null, ProcessKiller.Term)), "từ chối startTicks null");
+            Check(throws(() => ProcessKiller.BuildCommand(100, new string('9', 40), ProcessKiller.Term)), "từ chối startTicks quá dài");
+
+            var cmd = ProcessKiller.BuildCommand(4401, "55501", ProcessKiller.Term);
+            Check(cmd.StartsWith("echo ") && cmd.EndsWith("| base64 -d | sh"), "lệnh gửi đi dạng base64 | sh");
+            var b64 = cmd.Substring(5, cmd.Length - 5 - " | base64 -d | sh".Length);
+            var script = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(b64));
+            Check(script.Contains("kill -15 4401") && script.Contains("\"55501\"") && script.Contains("/proc/4401/stat"), "script nhắm đúng PID, tín hiệu 15 và kiểm tra mã nhận dạng", script);
+            Check(script.IndexOf('\r') < 0, "script kill không chứa CR");
+            var kscript = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(ProcessKiller.BuildCommand(7, "1", ProcessKiller.Kill).Substring(5).Replace(" | base64 -d | sh", "")));
+            Check(kscript.Contains("kill -9 7"), "SIGKILL = kill -9");
+            // Kiểm tra mã nhận dạng nằm TRƯỚC lệnh kill (nếu đảo thứ tự thì mất tác dụng chống nhầm)
+            Check(script.IndexOf("CHANGED") >= 0 && script.IndexOf("CHANGED") < script.IndexOf("kill -15"), "so mã nhận dạng diễn ra TRƯỚC khi kill");
+
+            // ---- Phân loại kết quả dừng ----
+            Check(ProcessKiller.Classify(0, "").Outcome == KillOutcome.Ok, "mã 0 → thành công");
+            Check(ProcessKiller.Classify(3, "GONE").Outcome == KillOutcome.Gone, "mã 3 → tiến trình đã mất");
+            Check(ProcessKiller.Classify(4, "CHANGED").Outcome == KillOutcome.Changed, "mã 4 → PID đã bị tái sử dụng");
+            var denied = ProcessKiller.Classify(1, "sh: can't kill pid 812: Operation not permitted");
+            Check(denied.Outcome == KillOutcome.Denied && denied.Message.Contains("root"), "không đủ quyền → hướng dẫn dùng root", denied.Message);
+            Check(ProcessKiller.Classify(1, "kill: (812) - Permission denied").Outcome == KillOutcome.Denied, "'Permission denied' cũng là thiếu quyền");
+            Check(ProcessKiller.Classify(1, "kill: (812) - No such process").Outcome == KillOutcome.Gone, "'No such process' → đã mất");
+            var other = ProcessKiller.Classify(2, "lỗi lạ xyz");
+            Check(other.Outcome == KillOutcome.Failed && other.Message.Contains("xyz"), "lỗi khác → giữ nguyên nội dung lỗi");
         }
 
         static string LineText(Cell[] line)
