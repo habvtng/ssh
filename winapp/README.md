@@ -48,6 +48,31 @@ Máy không có interface/đĩa vật lý nhìn thấy được (container, VPS 
 Yêu cầu server **Linux** (đọc `/proc`) có `awk`, `sh`, `base64`. Xem script đo:
 `dotnet run --project winapp.tests -- --print-script`.
 
+### Cảnh báo vượt ngưỡng
+
+Nút **⚠ Cảnh báo…** trên thanh công cụ tab Giám sát. Mặc định bật: CPU ≥ 90%, RAM ≥ 90%, đĩa gốc ≥ 90%,
+mất kết nối — mỗi loại bật/tắt và đặt ngưỡng riêng. Khi có cảnh báo:
+
+- thẻ server **viền đỏ** và nêu rõ cảnh báo (vd `⚠ CPU 97% · Đĩa 93%`);
+- **thông báo ở khay hệ thống** (bấm vào thông báo → đưa cửa sổ lên và mở tab Giám sát) + âm thanh (tắt được);
+- ghi vào **nhật ký cảnh báo** ở đáy tab (300 dòng gần nhất, màu đỏ = cảnh báo, xanh = đã ổn).
+
+Quy tắc để không bị làm phiền:
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Phải kéo dài mới báo | mặc định **1 phút** (chọn: ngay / 30 giây / 1 / 2 / 5 / 10 phút) — một cú nhảy 3 giây không báo |
+| Mỗi sự cố báo một lần | cao mãi không báo lặp; khi hồi phục báo **"đã ổn"** |
+| Độ trễ 3 điểm % | đã báo ở 90% thì phải xuống dưới 87% mới coi là ổn → số đo dao động 89↔91% không gây báo/tắt liên tục |
+| Mất kết nối | cần ≥ 2 lần đo lỗi liên tiếp **và** đủ thời gian; chỉ tính lỗi kết nối thật — server không phải Linux **không** bị báo là mất kết nối |
+| Đang mất kết nối | giữ nguyên cảnh báo CPU/RAM cũ (không "ổn" giả vì thiếu số đo) |
+
+Cấu hình lưu ở `%APPDATA%\TreSSH\alerts.json` (file hỏng → dùng mặc định, không làm app không mở được).
+
+> ⚠ **Giới hạn quan trọng:** cảnh báo chỉ hoạt động **khi tab 📊 Giám sát còn mở** (để ở nền được, không cần đang xem).
+> Đóng tab hoặc đóng app = ngừng giám sát, không có cảnh báo nào. Đây chưa phải dịch vụ chạy nền.
+> Windows bật **Focus Assist / Không làm phiền** có thể ẩn thông báo ở khay (nhật ký và viền đỏ vẫn có).
+
 ### Tab File (2 khung)
 
 1. **Server → Quản lý server**: thêm server (mật khẩu hoặc file private key + passphrase).
@@ -80,10 +105,10 @@ dotnet build -c Release        # → bin/Release/net45/TreSSH.exe
 ### Kiểm thử
 
 ```bash
-# 73 ca: parser terminal + phân tích số đo CPU/RAM/mạng/đĩa (chạy được trên macOS/Linux, không cần server)
+# 116 ca: parser terminal + phân tích số đo + bộ máy cảnh báo (đồng hồ giả lập) (chạy được trên macOS/Linux, không cần server)
 dotnet run --project winapp.tests
 
-# 28 ca tích hợp với sshd THẬT: terminal (lệnh, màu, tiếng Việt, đổi cỡ cửa sổ, exit) + SFTP + copy 4 chiều + đo CPU/RAM/mạng/đĩa
+# 35 ca tích hợp với sshd THẬT: terminal (lệnh, màu, tiếng Việt, đổi cỡ cửa sổ, exit) + SFTP + copy 4 chiều + đo CPU/RAM/mạng/đĩa + cảnh báo với số đo thật
 docker run -d --name tre-sshd -p 2299:22 alpine:3.20 sh -c "apk add --no-cache openssh openssh-sftp-server bash >/dev/null \
   && ssh-keygen -A >/dev/null && echo 'root:treTest123' | chpasswd \
   && sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin yes/; s/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config \
@@ -120,8 +145,12 @@ CI: [`.github/workflows/windows-csharp.yml`](../.github/workflows/windows-csharp
   `printf "%.0f"` vì `mawk 1.3.3` (Ubuntu 18.04) in số ≥ 2³¹ ra dạng khoa học. Đã chạy script trên busybox awk,
   mawk 1.3.3 và 1.3.4. Số đọc bằng `InvariantCulture` (Windows tiếng Việt dùng dấu phẩy thập phân). Script ghép bằng
   `"\n"` tường minh, không dùng chuỗi nguyên văn nhiều dòng (checkout CRLF trên Windows sẽ làm hỏng script).
+- **Cảnh báo** (`Monitor/AlertEngine.cs`): bộ máy THUẦN logic, thời gian truyền vào (`Evaluate(id, name, metric, now)`)
+  nên test được bằng đồng hồ giả lập — không cần chờ 60 giây thật. `HostMetric.Unreachable` phân biệt lỗi kết nối thật
+  với "nối được nhưng không có /proc". Hằng số `HysteresisPct = 3`, `MinOfflineFailures = 2`. Icon khay phải gỡ ở
+  `OnFormClosing` (`Visible = false; Dispose()`), nếu không nó nằm lại ở khay đến khi rê chuột qua.
 - **Giới hạn terminal hiện tại:** chưa có chuột cho vim/tmux (mouse reporting), chưa vẽ ký tự rộng 2 ô (CJK/emoji),
-  chưa chia pane, chưa có theme tùy chỉnh. **Giám sát** chưa có danh sách tiến trình, chưa cảnh báo khi vượt ngưỡng, và chưa vẽ biểu đồ lịch sử cho mạng/đĩa (chỉ CPU).
+  chưa chia pane, chưa có theme tùy chỉnh. **Giám sát** chưa có danh sách tiến trình, chưa chạy nền khi đóng tab (xem mục Cảnh báo), chưa cảnh báo theo mạng/đĩa I/O, và chưa vẽ biểu đồ lịch sử cho mạng/đĩa (chỉ CPU).
 - **Lỗ hổng đã biết của SSH.NET 2020.0.2:** GHSA-mggc-4xg6-vcxf và GHSA-q939-rpr3-3284 — cả hai nằm ở `ScpClient`.
   App chỉ dùng `SftpClient` + `ShellStream` nên không bị ảnh hưởng. **Đừng thêm `ScpClient`** nếu chưa nâng
   SSH.NET lên ≥ 2026.0.0 (bản đó không còn target net45 → phải bỏ ràng buộc chạy trên Windows 8/Server 2012).

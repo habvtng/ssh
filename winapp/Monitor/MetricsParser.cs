@@ -10,6 +10,8 @@ namespace TreSSH.Monitor
     {
         public bool HasData;
         public string Error;
+        /// Lỗi KẾT NỐI thật (không nối được / mất mạng / quá hạn) — khác với "nối được nhưng server không phải Linux".
+        public bool Unreachable;
         public DateTime At = DateTime.Now;
 
         public double Cpu;            // 0..100

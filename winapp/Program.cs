@@ -123,6 +123,50 @@ namespace TreSSH
                 Func<System.Drawing.Color, bool> isDark = c => c.R < 100 && c.G < 100 && c.B < 110;
                 var ioOnly = metric(20); ioOnly.HasIo = true; ioOnly.IoRead = 1.2e6; ioOnly.IoWrite = 9.9e6;
                 Expect(countOnCard(ioOnly, isDark) > countOnCard(noNet, isDark), "thẻ vẽ dòng Đĩa khi có số liệu I/O");
+
+                // ---- Cảnh báo: thẻ đỏ khi có cảnh báo ----
+                Func<bool, int> redBorder = withAlert =>
+                {
+                    using (var card = new Monitor.MetricCard("srv-test"))
+                    {
+                        card.CreateControl();
+                        card.Apply(metric(20));
+                        if (withAlert) card.SetAlerts(new[] { "CPU 97%", "Đĩa 93%" });
+                        using (var bmp = new System.Drawing.Bitmap(card.Width, card.Height))
+                        {
+                            card.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, card.Width, card.Height));
+                            int n = 0;
+                            for (int y = 0; y < bmp.Height; y++)
+                                for (int x = 0; x < bmp.Width; x++) if (isRed(bmp.GetPixel(x, y))) n++;
+                            return n;
+                        }
+                    }
+                };
+                int redNo = redBorder(false), redYes = redBorder(true);
+                // Viền 3px quanh thẻ 380x246 ≈ 3.700 px đỏ, chưa kể dòng chữ cảnh báo.
+                Expect(redYes > redNo + 2000, "thẻ có cảnh báo viền đỏ rõ rệt (" + redNo + " → " + redYes + " px đỏ)");
+
+                // ---- Cảnh báo: bố cục tab Giám sát ----
+                using (var page = new Monitor.MonitorPage { Width = 1000, Height = 700 })
+                {
+                    page.CreateControl();
+                    page.SetHosts(new System.Collections.Generic.List<HostInfo>());
+                    page.PerformLayout();
+                    var bar = page.ToolbarPanel; var log = page.LogPanel; var cards = page.CardsPanel;
+                    Expect(bar.Top == 0 && bar.Width == 1000, "bố cục: thanh công cụ nằm trên cùng, rộng hết tab (" + bar.Top + "," + bar.Width + ")");
+                    Expect(log.Bottom == 700 && log.Height > 80, "bố cục: nhật ký cảnh báo nằm sát đáy (bottom=" + log.Bottom + ", cao " + log.Height + ")");
+                    Expect(cards.Top >= bar.Bottom - 1 && cards.Bottom <= log.Top + 1 && cards.Height > 150,
+                           "bố cục: vùng thẻ nằm giữa, không bị đè (" + cards.Top + ".." + cards.Bottom + ", cao " + cards.Height + ")");
+                }
+
+                // ---- Cảnh báo: hộp thoại cấu hình đọc/ghi đúng giá trị ----
+                using (var dlg = new Monitor.AlertSettingsForm(new Monitor.AlertSettings { CpuPct = 77, RamPct = 66, DiskPct = 55, DurationSec = 100, Sound = false, OfflineOn = false }))
+                {
+                    var snap = dlg.Snapshot();
+                    Expect(snap.CpuPct == 77 && snap.RamPct == 66 && snap.DiskPct == 55, "hộp thoại: các ngưỡng % giữ nguyên (" + snap.CpuPct + "/" + snap.RamPct + "/" + snap.DiskPct + ")");
+                    Expect(!snap.Sound && !snap.OfflineOn && snap.CpuOn, "hộp thoại: các ô bật/tắt giữ nguyên");
+                    Expect(snap.DurationSec == 120, "hộp thoại: thời gian lạ (100s) chọn mức gần nhất = 120s (" + snap.DurationSec + ")");
+                }
                 return _selfFail == 0 ? 0 : 1;
             }
             catch (Exception ex)

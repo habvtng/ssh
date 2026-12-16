@@ -33,7 +33,7 @@ namespace TreSSH.Monitor
             catch (Exception ex)
             {
                 Reset();     // lần sau dựng kết nối mới
-                return new HostMetric { Error = ex.Message };
+                return new HostMetric { Error = ex.Message, Unreachable = true };
             }
         }
 

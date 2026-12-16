@@ -14,6 +14,7 @@ namespace TreSSH.Monitor
         readonly string _title;
         readonly List<double> _history = new List<double>();
         HostMetric _m;
+        List<string> _alerts = new List<string>();
         bool _waiting = true;
 
         // Màu theo mức: <70% xanh, <90% cam, còn lại đỏ (giống app macOS).
@@ -29,10 +30,19 @@ namespace TreSSH.Monitor
             _title = title;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Size = new Size(380, 226);
+            Size = new Size(380, 246);
             Margin = new Padding(8);
             BackColor = Color.White;
         }
+
+        /// Danh sách cảnh báo đang hiệu lực (rỗng = bình thường). Thẻ viền đỏ + nêu rõ từng cảnh báo.
+        public void SetAlerts(IList<string> alerts)
+        {
+            _alerts = alerts == null ? new List<string>() : new List<string>(alerts);
+            Invalidate();
+        }
+
+        public bool HasAlerts { get { return _alerts.Count > 0; } }
 
         /// Cập nhật số đo mới (gọi trên UI thread).
         public void Apply(HostMetric m)
@@ -66,7 +76,9 @@ namespace TreSSH.Monitor
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(BackColor);
-            using (var pen = new Pen(Color.FromArgb(0xD0, 0xD0, 0xD8))) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            bool alarm = _alerts.Count > 0;
+            using (var pen = new Pen(alarm ? Red : Color.FromArgb(0xD0, 0xD0, 0xD8), alarm ? 3f : 1f))
+                g.DrawRectangle(pen, alarm ? 1 : 0, alarm ? 1 : 0, alarm ? Width - 3 : Width - 1, alarm ? Height - 3 : Height - 1);
 
             const int pad = 12;
             int w = Width - pad * 2;
@@ -79,16 +91,20 @@ namespace TreSSH.Monitor
 
                 // Trạng thái bên phải tiêu đề
                 bool online = _m != null && _m.Error == null && _m.HasData;
-                string state = _waiting ? "đang đo…" : (online ? "● trực tuyến" : "● lỗi");
-                var stateColor = _waiting ? Color.Gray : (online ? Green : Red);
+                string state = alarm ? "⚠ cảnh báo" : (_waiting ? "đang đo…" : (online ? "● trực tuyến" : "● lỗi"));
+                var stateColor = alarm ? Red : (_waiting ? Color.Gray : (online ? Green : Red));
                 var ssz = g.MeasureString(state, small);
                 using (var sb = new SolidBrush(stateColor)) g.DrawString(state, small, sb, Width - pad - ssz.Width, 10);
+
+                if (alarm)
+                    using (var ab = new SolidBrush(Red))
+                        g.DrawString("⚠ " + string.Join("  ·  ", _alerts), bold, ab, new RectangleF(pad, Height - 60, w, 20));
 
                 if (_m == null || !_m.HasData)
                 {
                     if (!_waiting && _m != null && _m.Error != null)
                         using (var rb = new SolidBrush(Red))
-                            g.DrawString(_m.Error, small, rb, new RectangleF(pad, 36, w, Height - 44));
+                            g.DrawString(_m.Error, small, rb, new RectangleF(pad, 36, w, Height - 36 - 70));
                     return;
                 }
 

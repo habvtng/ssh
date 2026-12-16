@@ -151,6 +151,31 @@ namespace TreSSH.Tests
                 Check(!md.HasData && !string.IsNullOrEmpty(md.Error), "server không tới được → báo lỗi", md.Error);
             }
 
+            Console.WriteLine("Tích hợp: cảnh báo với số đo THẬT từ server");
+            using (var poller = new Monitor.MetricsPoller(ci()))
+            {
+                var m = poller.Sample();
+                var eng = new Monitor.AlertEngine { Settings = new Monitor.AlertSettings { DurationSec = 0, RamPct = 1, CpuOn = false, DiskOn = false } };
+                // RAM thật chắc chắn ≥ 1% → phải báo ngay
+                var ev = eng.Evaluate("h", "srv-test", m, DateTime.Now);
+                Check(ev.Count == 1 && ev[0].Rule == Monitor.AlertRule.Ram && ev[0].Kind == Monitor.AlertKind.Fired, "ngưỡng RAM 1% + số đo thật → báo RAM", ev.Count > 0 ? ev[0].Message : "không có sự kiện");
+                Check(ev.Count > 0 && ev[0].Message.Contains("ngưỡng 1%"), "nội dung nêu đúng ngưỡng", ev.Count > 0 ? ev[0].Message : "");
+                Check(eng.Active("h").Count == 1, "thẻ có 1 cảnh báo đang hiệu lực", string.Join("|", eng.Active("h")));
+                // Nâng ngưỡng lên 100% → số đo thật (<97%) phải về ổn
+                eng.Settings = new Monitor.AlertSettings { DurationSec = 0, RamPct = 100, CpuOn = false, DiskOn = false };
+                ev = eng.Evaluate("h", "srv-test", poller.Sample(), DateTime.Now);
+                Check(eng.Active("h").Count == 0, "đổi ngưỡng lên 100% → hết cảnh báo", string.Join("|", eng.Active("h")));
+            }
+            using (var down = new Monitor.MetricsPoller(new ConnectionInfo("127.0.0.1", 1, user, new PasswordAuthenticationMethod(user, pass))))
+            {
+                var eng = new Monitor.AlertEngine { Settings = new Monitor.AlertSettings { DurationSec = 0 } };
+                var e1 = eng.Evaluate("d", "srv-chet", down.Sample(), DateTime.Now);
+                Check(e1.Count == 0, "server chết: lần lỗi đầu chưa báo");
+                var e2 = eng.Evaluate("d", "srv-chet", down.Sample(), DateTime.Now);
+                Check(e2.Count == 1 && e2[0].Rule == Monitor.AlertRule.Offline, "server chết: lỗi lần 2 → báo mất kết nối", e2.Count > 0 ? e2[0].Message : "");
+                Check(e2.Count > 0 && e2[0].Message.Length > "Mất kết nối: ".Length, "kèm lý do lỗi thật", e2.Count > 0 ? e2[0].Message : "");
+            }
+
             Console.WriteLine(_fail == 0 ? "\nTÍCH HỢP: TẤT CẢ ĐẠT" : "\nTÍCH HỢP: " + _fail + " HỎNG");
             return _fail == 0 ? 0 : 1;
         }

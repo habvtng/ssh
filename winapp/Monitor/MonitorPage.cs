@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Media;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -25,7 +26,19 @@ namespace TreSSH.Monitor
                                             Text = "Chưa có server nào.\nThêm server ở Server → Quản lý server." };
         readonly Timer _timer = new Timer();
         readonly Dictionary<string, Entry> _entries = new Dictionary<string, Entry>();
+        readonly AlertEngine _engine = new AlertEngine { Settings = AlertStore.Load() };
+        readonly ListView _log = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable };
+        readonly Label _alertInfo = new Label { AutoSize = true, Padding = new Padding(14, 6, 0, 0), ForeColor = SystemColors.GrayText };
+        const int MaxLog = 300;
         bool _disposed;
+
+        /// Có cảnh báo mới (hoặc đã ổn) — cửa sổ chính dùng để hiện thông báo ở khay hệ thống.
+        public event Action<AlertEvent> AlertRaised;
+
+        // Để selftest CI kiểm tra bố cục (toolbar trên, thẻ giữa, nhật ký dưới).
+        internal Control ToolbarPanel { get; private set; }
+        internal Control LogPanel { get; private set; }
+        internal Control CardsPanel { get { return _flow; } }
 
         static readonly int[] Intervals = { 2, 3, 5, 10, 30 };
 
@@ -33,7 +46,7 @@ namespace TreSSH.Monitor
         {
             Dock = DockStyle.Fill;
 
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34, Padding = new Padding(8, 4, 8, 0) };
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34, Padding = new Padding(8, 4, 8, 0), WrapContents = false };
             var cbo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 90 };
             foreach (var s in Intervals) cbo.Items.Add(s + " giây");
             cbo.SelectedIndex = 1;
@@ -43,10 +56,33 @@ namespace TreSSH.Monitor
             bar.Controls.Add(new Label { Text = "Làm mới mỗi:", AutoSize = true, Padding = new Padding(0, 6, 4, 0) });
             bar.Controls.Add(cbo);
             bar.Controls.Add(now);
+            var alertBtn = new Button { Text = "⚠ Cảnh báo…", AutoSize = true };
+            alertBtn.Click += (s, e) => ShowAlertSettings();
+            bar.Controls.Add(alertBtn);
+            bar.Controls.Add(_alertInfo);
+            ToolbarPanel = bar;
+
+            // Nhật ký cảnh báo ở đáy tab
+            var logPanel = new Panel { Dock = DockStyle.Bottom, Height = 150 };
+            var logHead = new Panel { Dock = DockStyle.Top, Height = 26 };
+            var clear = new Button { Text = "Xóa nhật ký", AutoSize = true, Dock = DockStyle.Right };
+            clear.Click += (s, e) => _log.Items.Clear();
+            logHead.Controls.Add(clear);
+            logHead.Controls.Add(new Label { Text = "NHẬT KÝ CẢNH BÁO", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+                                             Padding = new Padding(10, 0, 0, 0), ForeColor = SystemColors.GrayText });
+            _log.Columns.Add("Thời gian", 130);
+            _log.Columns.Add("Server", 150);
+            _log.Columns.Add("Mức", 80);
+            _log.Columns.Add("Nội dung", 560);
+            logPanel.Controls.Add(_log);
+            logPanel.Controls.Add(logHead);
+            LogPanel = logPanel;
 
             Controls.Add(_flow);
             Controls.Add(_empty);
+            Controls.Add(logPanel);
             Controls.Add(bar);
+            UpdateAlertSummary();
             _empty.BringToFront();
 
             _timer.Interval = Intervals[1] * 1000;
@@ -97,6 +133,7 @@ namespace TreSSH.Monitor
             if (!_entries.TryGetValue(id, out e)) return;
             e.Dead = true;
             _entries.Remove(id);
+            _engine.Forget(id);
             e.Card.Dispose();
             if (e.Poller != null) e.Poller.Dispose();
         }
@@ -116,10 +153,67 @@ namespace TreSSH.Monitor
             {
                 var poller = e.Poller;
                 var m = await Task.Run(() => poller.Sample());
-                if (!e.Dead && !_disposed) e.Card.Apply(m);
+                if (!e.Dead && !_disposed) Handle(e, m);
             }
             catch { /* thẻ đã bị hủy giữa chừng */ }
             finally { e.Busy = false; }
+        }
+
+        // Chạy trên UI thread sau mỗi lần đo: cập nhật thẻ, đánh giá ngưỡng, ghi nhật ký, báo ra ngoài.
+        void Handle(Entry e, HostMetric m)
+        {
+            e.Card.Apply(m);
+            var events = _engine.Evaluate(e.Host.Id, e.Host.Display, m, DateTime.Now);
+            e.Card.SetAlerts(_engine.Active(e.Host.Id));
+            if (events.Count == 0) return;
+
+            foreach (var ev in events)
+            {
+                LogEvent(ev);
+                var h = AlertRaised;
+                if (h != null) h(ev);
+            }
+            // Một tiếng cho cả đợt (nhiều cảnh báo cùng lúc không kêu chồng)
+            if (_engine.Settings.Sound && events.Any(x => x.Kind == AlertKind.Fired))
+                try { SystemSounds.Exclamation.Play(); } catch { }
+        }
+
+        void LogEvent(AlertEvent ev)
+        {
+            bool fired = ev.Kind == AlertKind.Fired;
+            var it = new ListViewItem(ev.Time.ToString("dd/MM HH:mm:ss"));
+            it.SubItems.Add(ev.HostName);
+            it.SubItems.Add(fired ? "⚠ Cảnh báo" : "✔ Đã ổn");
+            it.SubItems.Add(ev.Message);
+            it.ForeColor = fired ? Color.FromArgb(0xB0, 0x20, 0x20) : Color.FromArgb(0x1F, 0x7A, 0x34);
+            _log.Items.Insert(0, it);                              // mới nhất ở trên cùng
+            while (_log.Items.Count > MaxLog) _log.Items.RemoveAt(_log.Items.Count - 1);
+        }
+
+        void ShowAlertSettings()
+        {
+            using (var f = new AlertSettingsForm(_engine.Settings))
+            {
+                if (f.ShowDialog(FindForm()) != DialogResult.OK || f.Result == null) return;
+                try { AlertStore.Save(f.Result); }
+                catch (Exception ex) { MessageBox.Show("Không lưu được cấu hình cảnh báo: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                _engine.Settings = f.Result;
+                foreach (var en in _entries.Values) en.Card.SetAlerts(_engine.Active(en.Host.Id));
+                UpdateAlertSummary();
+            }
+        }
+
+        void UpdateAlertSummary()
+        {
+            var s = _engine.Settings;
+            if (!s.Enabled) { _alertInfo.Text = "Cảnh báo: TẮT"; return; }
+            var parts = new List<string>();
+            if (s.CpuOn) parts.Add("CPU ≥ " + s.CpuPct + "%");
+            if (s.RamOn) parts.Add("RAM ≥ " + s.RamPct + "%");
+            if (s.DiskOn) parts.Add("Đĩa ≥ " + s.DiskPct + "%");
+            if (s.OfflineOn) parts.Add("mất kết nối");
+            _alertInfo.Text = "Cảnh báo: " + (parts.Count == 0 ? "chưa chọn loại nào" : string.Join(" · ", parts))
+                            + (s.DurationSec > 0 ? " · sau " + AlertEngine.DurationText(s.DurationSec) : " · báo ngay");
         }
 
         protected override void Dispose(bool disposing)

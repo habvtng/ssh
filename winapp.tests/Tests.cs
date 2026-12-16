@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using TreSSH.Monitor;
 using TreSSH.Term;
 
@@ -57,6 +58,7 @@ namespace TreSSH.Tests
             ScrollRegion();
             Modes();
             Metrics();
+            Alerts();
 
             Console.WriteLine(_fail == 0 ? "\nTẤT CẢ ĐỀU ĐẠT" : "\nCÓ " + _fail + " TEST HỎNG");
             return _fail == 0 ? 0 : 1;
@@ -285,6 +287,144 @@ namespace TreSSH.Tests
             // Script gửi lên server tuyệt đối không được chứa CR (checkout CRLF trên Windows sẽ làm sh lỗi).
             Check(MetricsParser.Script.IndexOf('\r') < 0, "script không chứa ký tự CR");
             Check(MetricsParser.Command.StartsWith("echo ") && MetricsParser.Command.EndsWith("| base64 -d | sh"), "lệnh gửi đi dạng base64 | sh");
+        }
+
+        // ---- Cảnh báo vượt ngưỡng ----
+        static readonly DateTime T0 = new DateTime(2026, 1, 1, 12, 0, 0);
+
+        static HostMetric Mk(double cpu = 10, double memFrac = 0.3, double diskFrac = 0.4)
+        {
+            return new HostMetric { HasData = true, Cpu = cpu, Cores = 4, MemTotal = 8e9, MemUsed = 8e9 * memFrac, DiskSize = 1e11, DiskUsed = 1e11 * diskFrac };
+        }
+        static HostMetric Down(string why = "Connection refused") { return new HostMetric { Error = why, Unreachable = true }; }
+
+        // Đưa liên tiếp các mẫu cách nhau stepSec giây; trả về mọi sự kiện + thời điểm sự kiện đầu tiên (giây).
+        static List<AlertEvent> Run(AlertEngine e, string id, Func<int, HostMetric> metricAt, int fromSec, int toSec, int stepSec, out int firstAt)
+        {
+            var all = new List<AlertEvent>(); firstAt = -1;
+            for (int sec = fromSec; sec <= toSec; sec += stepSec)
+            {
+                var ev = e.Evaluate(id, "srv", metricAt(sec), T0.AddSeconds(sec));
+                if (ev.Count > 0 && firstAt < 0) firstAt = sec;
+                all.AddRange(ev);
+            }
+            return all;
+        }
+
+        static void Alerts()
+        {
+            Console.WriteLine("Kiểm thử cảnh báo vượt ngưỡng");
+            int first;
+
+            // 1) CPU cao liên tục 60s → báo đúng lúc đủ 60s, và chỉ báo MỘT lần dù cao mãi
+            var e = new AlertEngine { Settings = new AlertSettings { DurationSec = 60 } };
+            var ev = Run(e, "a", sec => Mk(cpu: 95), 0, 300, 3, out first);
+            Eq(1, ev.Count, "CPU cao mãi → chỉ báo 1 lần (không lặp mỗi lần đo)");
+            Eq(60, first, "báo đúng lúc đủ 60 giây");
+            Check(ev.Count > 0 && ev[0].Kind == AlertKind.Fired && ev[0].Rule == AlertRule.Cpu, "đó là cảnh báo CPU");
+            Check(ev.Count > 0 && ev[0].Message.Contains("95%") && ev[0].Message.Contains("90%") && ev[0].Message.Contains("1 phút"), "nội dung nêu số đo, ngưỡng, thời gian", ev.Count > 0 ? ev[0].Message : "");
+            Check(e.Active("a").Count == 1 && e.Active("a")[0] == "CPU 95%", "thẻ hiển thị cảnh báo đang hiệu lực", string.Join("|", e.Active("a")));
+
+            // 2) Cú nhảy ngắn (30s) rồi hạ xuống → KHÔNG báo; lần cao sau phải đủ 60s lại từ đầu
+            e = new AlertEngine { Settings = new AlertSettings { DurationSec = 60 } };
+            ev = Run(e, "a", sec => Mk(cpu: sec < 30 ? 99 : 20), 0, 120, 3, out first);
+            Eq(0, ev.Count, "cú nhảy CPU ngắn không gây cảnh báo");
+            ev = Run(e, "a", sec => Mk(cpu: 99), 123, 123 + 45, 3, out first);
+            Eq(0, ev.Count, "cao lại 45s (chưa đủ 60s) → vẫn chưa báo, đồng hồ đã đếm lại từ đầu");
+
+            // 3) Hồi phục có độ trễ: 88% vẫn chưa "ổn" (ngưỡng 90 - 3 = 87), 86% mới ổn
+            e = new AlertEngine { Settings = new AlertSettings { DurationSec = 0 } };
+            ev = Run(e, "a", sec => Mk(cpu: 95), 0, 0, 3, out first);
+            Eq(1, ev.Count, "DurationSec = 0 → báo ngay ở mẫu đầu");
+            ev = Run(e, "a", sec => Mk(cpu: 88), 3, 6, 3, out first);
+            Eq(0, ev.Count, "88% (trong vùng trễ) chưa coi là đã ổn → không báo/tắt liên tục");
+            Check(e.Active("a").Count == 1, "vẫn đang cảnh báo");
+            ev = Run(e, "a", sec => Mk(cpu: 86), 9, 9, 3, out first);
+            Check(ev.Count == 1 && ev[0].Kind == AlertKind.Cleared && ev[0].Message.Contains("86%"), "86% → thông báo đã ổn", ev.Count > 0 ? ev[0].Message : "");
+            Eq(0, e.Active("a").Count, "thẻ hết cảnh báo");
+            ev = Run(e, "a", sec => Mk(cpu: 99), 12, 12, 3, out first);
+            Check(ev.Count == 1 && ev[0].Kind == AlertKind.Fired, "sự cố mới sau khi ổn → báo lại");
+
+            // 4) Dao động quanh ngưỡng (89↔91) không tạo bão cảnh báo
+            e = new AlertEngine { Settings = new AlertSettings { DurationSec = 0 } };
+            ev = Run(e, "a", sec => Mk(cpu: (sec / 3) % 2 == 0 ? 91 : 89), 0, 120, 3, out first);
+            Eq(1, ev.Count, "dao động 89↔91% quanh ngưỡng 90 → chỉ 1 cảnh báo, không báo/tắt liên tục");
+
+            // 5) RAM và Đĩa
+            e = new AlertEngine { Settings = new AlertSettings { DurationSec = 0, RamPct = 80, DiskPct = 85 } };
+            ev = e.Evaluate("a", "srv", Mk(memFrac: 0.92, diskFrac: 0.95), T0);
+            Eq(2, ev.Count, "RAM 92% (≥80) và đĩa 95% (≥85) → 2 cảnh báo");
+            Check(ev.Exists(x => x.Rule == AlertRule.Ram && x.Message.Contains("92%")) && ev.Exists(x => x.Rule == AlertRule.Disk && x.Message.Contains("95%")), "đúng loại + số đo");
+            var act = e.Active("a");
+            Check(act.Contains("RAM 92%") && act.Contains("Đĩa 95%"), "thẻ liệt kê cả hai", string.Join("|", act));
+            ev = e.Evaluate("a", "srv", Mk(memFrac: 0.79, diskFrac: 0.40), T0.AddSeconds(3));
+            Check(!ev.Exists(x => x.Rule == AlertRule.Ram), "RAM 79% vẫn trong vùng trễ (80-3=77) → chưa báo đã ổn");
+            Check(ev.Exists(x => x.Rule == AlertRule.Disk && x.Kind == AlertKind.Cleared), "còn đĩa hạ xuống 40% → báo đã ổn (hai loại độc lập nhau)");
+
+            // 6) Mất kết nối: cần ≥ 2 lần lỗi liên tiếp; 1 lần chập chờn không báo
+            e = new AlertEngine { Settings = new AlertSettings { DurationSec = 0 } };
+            Eq(0, e.Evaluate("a", "srv", Down(), T0).Count, "1 lần đo lỗi → chưa báo mất kết nối");
+            Eq(0, e.Evaluate("a", "srv", Mk(), T0.AddSeconds(3)).Count, "đo lại được → hủy chuỗi lỗi");
+            Eq(0, e.Evaluate("a", "srv", Down(), T0.AddSeconds(6)).Count, "lỗi lần 1 (chuỗi mới)");
+            ev = e.Evaluate("a", "srv", Down("Timeout"), T0.AddSeconds(9));
+            Check(ev.Count == 1 && ev[0].Rule == AlertRule.Offline && ev[0].Message.Contains("Timeout"), "lỗi lần 2 liên tiếp → báo mất kết nối kèm lý do", ev.Count > 0 ? ev[0].Message : "");
+            Eq(0, e.Evaluate("a", "srv", Down(), T0.AddSeconds(12)).Count, "mất kết nối kéo dài → không báo lặp");
+            Check(e.Active("a").Contains("Mất kết nối"), "thẻ hiện 'Mất kết nối'");
+            ev = e.Evaluate("a", "srv", Mk(), T0.AddSeconds(15));
+            Check(ev.Count == 1 && ev[0].Kind == AlertKind.Cleared && ev[0].Rule == AlertRule.Offline, "nối lại được → báo đã kết nối lại");
+
+            // 7) Server không phải Linux (nối được nhưng không có /proc) KHÔNG bị báo mất kết nối
+            e = new AlertEngine { Settings = new AlertSettings { DurationSec = 0 } };
+            var notLinux = new HostMetric { HasData = false, Error = "Server không trả số liệu /proc (không phải Linux?)", Unreachable = false };
+            Eq(0, Run(e, "a", sec => notLinux, 0, 30, 3, out first).Count, "server không phải Linux → không báo gì cả");
+
+            // 8) Đang mất kết nối thì giữ nguyên cảnh báo CPU cũ (không 'ổn' giả), nối lại rồi đánh giá tiếp
+            e = new AlertEngine { Settings = new AlertSettings { DurationSec = 0, OfflineOn = false } };
+            e.Evaluate("a", "srv", Mk(cpu: 99), T0);
+            ev = Run(e, "a", sec => Down(), 3, 30, 3, out first);
+            Eq(0, ev.Count, "mất kết nối không làm cảnh báo CPU cũ biến mất giả");
+            Eq(1, e.Active("a").Count, "cảnh báo CPU vẫn còn khi chưa có số đo mới");
+
+            // 9) Nhiều server độc lập; Forget xóa trạng thái
+            e = new AlertEngine { Settings = new AlertSettings { DurationSec = 0 } };
+            e.Evaluate("a", "A", Mk(cpu: 99), T0); e.Evaluate("b", "B", Mk(cpu: 10), T0);
+            Check(e.Active("a").Count == 1 && e.Active("b").Count == 0, "trạng thái từng server độc lập");
+            e.Forget("a");
+            Eq(0, e.Active("a").Count, "Forget xóa cảnh báo của server đã xóa");
+
+            // 10) Tắt từng loại / tắt toàn bộ / đổi cấu hình khi đang chạy
+            e = new AlertEngine { Settings = new AlertSettings { DurationSec = 0, CpuOn = false } };
+            Eq(0, e.Evaluate("a", "srv", Mk(cpu: 100), T0).Count, "tắt riêng CPU → CPU 100% không báo");
+            e = new AlertEngine { Settings = new AlertSettings { DurationSec = 0, Enabled = false } };
+            Eq(0, e.Evaluate("a", "srv", Mk(cpu: 100, memFrac: 1, diskFrac: 1), T0).Count, "tắt toàn bộ → không báo gì");
+            e = new AlertEngine { Settings = new AlertSettings { DurationSec = 0 } };
+            e.Evaluate("a", "srv", Mk(cpu: 99), T0);
+            Eq(1, e.Active("a").Count, "đang có cảnh báo CPU");
+            e.Settings = new AlertSettings { DurationSec = 0, CpuOn = false };
+            Eq(0, e.Active("a").Count, "tắt loại CPU khi đang chạy → thẻ hết cảnh báo ngay");
+            e = new AlertEngine { Settings = new AlertSettings { DurationSec = 0, CpuPct = 50 } };
+            Eq(1, e.Evaluate("a", "srv", Mk(cpu: 60), T0).Count, "hạ ngưỡng xuống 50 → CPU 60% bị báo");
+
+            // 11) Cấu hình: lưu/đọc, kẹp giá trị, file hỏng
+            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "tre-alert-" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                AlertStore.Save(new AlertSettings { CpuPct = 75, DurationSec = 120, Sound = false, DiskOn = false }, path);
+                var back = AlertStore.Load(path);
+                Check(back.CpuPct == 75 && back.DurationSec == 120 && !back.Sound && !back.DiskOn && back.RamOn, "lưu rồi đọc lại đủ giá trị");
+                System.IO.File.WriteAllText(path, "{ \"CpuPct\": 500, \"RamPct\": -3, \"DurationSec\": 999999 }");
+                back = AlertStore.Load(path);
+                Check(back.CpuPct == 100 && back.RamPct == 1 && back.DurationSec == 3600, "giá trị ngoài khoảng bị kẹp", back.CpuPct + "/" + back.RamPct + "/" + back.DurationSec);
+                System.IO.File.WriteAllText(path, "{{{ không phải json");
+                back = AlertStore.Load(path);
+                Check(back.CpuPct == 90 && back.DurationSec == 60 && back.Enabled, "file hỏng → dùng mặc định, không văng");
+            }
+            finally { try { System.IO.File.Delete(path); } catch { } }
+            Check(AlertStore.Load(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "khong-ton-tai-" + Guid.NewGuid().ToString("N") + ".json")).Enabled, "chưa có file → mặc định bật");
+
+            Eq("45 giây", AlertEngine.DurationText(45), "định dạng thời gian: giây");
+            Eq("2 phút", AlertEngine.DurationText(120), "định dạng thời gian: phút");
+            Eq("1 phút 30 giây", AlertEngine.DurationText(90), "định dạng thời gian: phút + giây");
         }
 
         static string LineText(Cell[] line)

@@ -1,7 +1,7 @@
 # Build app WinForms (C#, .NET Framework 4.5) — bản dành cho Windows đời cũ:
 # không WebView2, không UCRT, không cần cài runtime (Windows 8 / Server 2012 có sẵn .NET 4.5).
 # Kết quả: MỘT file TreSSH.exe (DLL phụ thuộc nhúng sẵn bên trong).
-# CI còn chạy: test parser + --selftest (vẽ terminal và thẻ giám sát ra bitmap, kiểm màu pixel, bảng mã phím).
+# CI còn chạy: test parser + --selftest (vẽ terminal và thẻ giám sát ra bitmap, kiểm màu pixel, bố cục tab Giám sát, bảng mã phím).
 name: Windows C#
 
 on:
@@ -22,7 +22,7 @@ jobs:
       - name: Build
         run: dotnet build winapp/TreSSH.Win.csproj -c Release
 
-      # 73 ca: parser VT100/xterm (màu, cuộn, alt screen, UTF-8 tách gói, resize…) + phân tích số đo CPU/RAM/mạng/đĩa.
+      # 116 ca: parser VT100/xterm (màu, cuộn, alt screen, UTF-8 tách gói, resize…) + phân tích số đo + bộ máy cảnh báo.
       - name: Test lõi terminal
         run: dotnet run --project winapp.tests -c Release
 

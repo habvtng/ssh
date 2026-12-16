@@ -19,6 +19,7 @@
     <Compile Include="../winapp/Terminal/TermSession.cs" />
     <Compile Include="../winapp/Monitor/MetricsParser.cs" />
     <Compile Include="../winapp/Monitor/MetricsPoller.cs" />
+    <Compile Include="../winapp/Monitor/AlertEngine.cs" />
     <Compile Include="../winapp/FileSources.cs" />
     <Compile Include="../winapp/Transfer.cs" />
     <Compile Include="../winapp/HostStore.cs" />

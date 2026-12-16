@@ -23,12 +23,14 @@ namespace TreSSH
         readonly TabControl _tabs = new TabControl { Dock = DockStyle.Fill };
         List<HostInfo> _hosts;
         MonitorPage _monitor;
+        NotifyIcon _tray;
         TabPage _monitorTab;
         CancellationTokenSource _cts;
 
         public MainForm()
         {
             Text = "Tre SSH";
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { /* chạy không có icon cũng được */ }
             ClientSize = new Size(1200, 700);
             StartPosition = FormStartPosition.CenterScreen;
 
@@ -123,12 +125,41 @@ namespace TreSSH
         {
             if (_monitorTab != null && _tabs.TabPages.Contains(_monitorTab)) { _tabs.SelectedTab = _monitorTab; return; }
             _monitor = new MonitorPage();
+            _monitor.AlertRaised += OnAlert;
             _monitorTab = new TabPage("📊 Giám sát");
             _monitorTab.Controls.Add(_monitor);
             _tabs.TabPages.Add(_monitorTab);
             _tabs.SelectedTab = _monitorTab;
             _monitor.SetHosts(_hosts);
             _status.Text = "Đang đo CPU/RAM " + _hosts.Count + " server";
+        }
+
+        // ---------- Thông báo cảnh báo (khay hệ thống) ----------
+
+        void EnsureTray()
+        {
+            if (_tray != null) return;
+            _tray = new NotifyIcon { Icon = Icon ?? SystemIcons.Warning, Text = "Tre SSH — giám sát", Visible = true };
+            // Bấm vào thông báo → đưa cửa sổ lên và mở tab Giám sát.
+            _tray.BalloonTipClicked += (s, e) =>
+            {
+                Show();
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                Activate();
+                OpenMonitor();
+            };
+            _tray.MouseClick += (s, e) => { Show(); if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); };
+        }
+
+        void OnAlert(AlertEvent ev)
+        {
+            EnsureTray();
+            bool fired = ev.Kind == AlertKind.Fired;
+            _status.Text = (fired ? "⚠ " : "✔ ") + ev.HostName + ": " + ev.Message;
+            // Giới hạn độ dài: Windows cắt thông báo bóng ở ~255 ký tự.
+            var msg = ev.Message.Length > 200 ? ev.Message.Substring(0, 199) + "…" : ev.Message;
+            _tray.ShowBalloonTip(fired ? 12000 : 5000, (fired ? "⚠ Cảnh báo — " : "✔ Đã ổn — ") + ev.HostName, msg,
+                                 fired ? ToolTipIcon.Warning : ToolTipIcon.Info);
         }
 
         void ManageHosts()
@@ -214,6 +245,8 @@ namespace TreSSH
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             base.OnFormClosing(e);
+            // Bắt buộc gỡ icon khay, nếu không nó nằm lại ở khay hệ thống đến khi rê chuột qua.
+            if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; }
             foreach (var p in _tabs.TabPages.Cast<TabPage>().ToList()) if (p != _tabs.TabPages[0]) p.Dispose();
         }
 
