@@ -95,6 +95,19 @@ namespace TreSSH.Monitor
             return i < 0 ? (MetricSample?)null : w[i];
         }
 
+        /// Biểu đồ chart (0 = CPU, 1 = mạng, 2 = đĩa) có số liệu thật nào trong cửa sổ hiện tại không (NaN = không có).
+        /// Selftest dùng để kiểm "không vẽ đường khi không có số liệu" bằng logic, vì đếm điểm ảnh gần vùng chữ
+        /// "không có số liệu" không đáng tin (ClearType tạo viền màu quanh chữ).
+        internal bool ChartHasData(int chart)
+        {
+            foreach (var x in _hist.Window(WindowSec))
+            {
+                double v = chart == 0 ? x.Cpu : (chart == 1 ? x.NetDown : x.IoRead);
+                if (!double.IsNaN(v)) return true;
+            }
+            return false;
+        }
+
         /// Chữ hiện khi rê chuột ở biểu đồ chart (0 = CPU, 1 = mạng, 2 = đĩa); null nếu không rê.
         internal string Readout(int chart)
         {

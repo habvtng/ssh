@@ -214,18 +214,62 @@ namespace TreSSH
                 Expect(countOnCard(metric(95), isRed) > 800, "CPU 95% đổi sang màu đỏ");
                 Expect(countOnCard(new Monitor.HostMetric { Error = "Connection refused" }, isRed) > 20, "thẻ lỗi hiện chữ đỏ");
 
-                // Dòng Mạng/Đĩa: mũi tên ↓ và chữ "nhận" vẽ màu xanh dương chỉ khi có số liệu mạng. So sánh
-                // hai thẻ chỉ khác HasNet để tránh phụ thuộc vào độ đậm của chữ khử răng cưa.
-                Func<System.Drawing.Color, bool> isBlue = c => c.B > 160 && c.R < 120 && c.G > 80 && c.G < 170;
+                // Dòng chữ Mạng/Đĩa: so sánh ẢNH của hai thẻ chỉ khác nhau ở việc có/không có số liệu, trong đúng vùng dòng chữ.
+                // (Không đếm "điểm ảnh màu xanh": Windows vẽ chữ bằng ClearType nên cạnh chữ có viền màu → nền nhiễu.)
+                Func<Monitor.HostMetric, System.Drawing.Bitmap> snapCard = hmv =>
+                {
+                    using (var card = new Monitor.MetricCard("srv-test"))
+                    {
+                        card.CreateControl(); card.Apply(hmv);
+                        var bmp = new System.Drawing.Bitmap(card.Width, card.Height);
+                        card.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, card.Width, card.Height));
+                        return bmp;
+                    }
+                };
+                Func<Monitor.HostMetric, Monitor.HostMetric, System.Drawing.Rectangle, int> diffIn = (ma, mb, rc) =>
+                {
+                    using (var ba = snapCard(ma)) using (var bb = snapCard(mb))
+                    {
+                        int n = 0;
+                        for (int y = rc.Top; y < rc.Bottom; y++)
+                            for (int x = rc.Left; x < rc.Right; x++)
+                            {
+                                var ca = ba.GetPixel(x, y); var cb = bb.GetPixel(x, y);
+                                if (Math.Abs(ca.R - cb.R) > 24 || Math.Abs(ca.G - cb.G) > 24 || Math.Abs(ca.B - cb.B) > 24) n++;
+                            }
+                        return n;
+                    }
+                };
                 var noNet = metric(20);
                 var withNet = metric(20); withNet.HasNet = true; withNet.NetDown = 1.5e6; withNet.NetUp = 2e5;
-                withNet.HasIo = true; withNet.IoRead = 0; withNet.IoWrite = 3e6;
-                int blueNo = countOnCard(noNet, isBlue), blueYes = countOnCard(withNet, isBlue);
-                Expect(blueYes > blueNo + 5, "thẻ vẽ dòng Mạng khi có số liệu (" + blueNo + " → " + blueYes + " px xanh dương)");
-                // Có số liệu đĩa: chữ "đọc/ghi" + số làm thẻ có thêm điểm ảnh tối so với thẻ chỉ có "—".
-                Func<System.Drawing.Color, bool> isDark = c => c.R < 100 && c.G < 100 && c.B < 110;
-                var ioOnly = metric(20); ioOnly.HasIo = true; ioOnly.IoRead = 1.2e6; ioOnly.IoWrite = 9.9e6;
-                Expect(countOnCard(ioOnly, isDark) > countOnCard(noNet, isDark), "thẻ vẽ dòng Đĩa khi có số liệu I/O");
+                var withIo = metric(20); withIo.HasIo = true; withIo.IoRead = 1.2e6; withIo.IoWrite = 9.9e6;
+                int dNet = diffIn(noNet, withNet, new System.Drawing.Rectangle(12, 142, 356, 16));
+                int dIo = diffIn(noNet, withIo, new System.Drawing.Rectangle(12, 202, 356, 16));
+                Expect(dNet > 60, "thẻ vẽ dòng chữ Mạng khi có số liệu (khác " + dNet + " điểm ảnh so với thẻ không có)");
+                Expect(dIo > 60, "thẻ vẽ dòng chữ Đĩa khi có số liệu I/O (khác " + dIo + " điểm ảnh)");
+
+                // ---- SSH.NET 2026 + thư viện phụ thuộc nhúng trong .exe ----
+                // Đọc một private key ed25519 (khóa thử CHỈ dùng cho selftest, không truy cập được server nào) buộc SSH.NET nạp
+                // BouncyCastle + System.Formats.Asn1… từ resource nhúng. Nếu một DLL nhúng thiếu/sai phiên bản thì ném
+                // FileNotFoundException/FileLoadException NGAY ở đây, thay vì lúc người dùng bấm kết nối server.
+                var testKey = string.Join("\n", new[] {
+                    "-----BEGIN OPENSSH PRIVATE KEY-----",
+                    "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW",
+                    "QyNTUxOQAAACD2qoXj4SCKAAowNrRmCLjWouLQZYKgpcwG+4RuNn3oBgAAAJgSj8RHEo/E",
+                    "RwAAAAtzc2gtZWQyNTUxOQAAACD2qoXj4SCKAAowNrRmCLjWouLQZYKgpcwG+4RuNn3oBg",
+                    "AAAEDjF1xgtYnma/gO2gVlATNxzL9ADTGBhjXLpwEOdrMGKfaqhePhIIoACjA2tGYIuNai",
+                    "4tBlgqClzAb7hG42fegGAAAAFXRyZS1zc2gtc2VsZnRlc3Qtb25seQ==",
+                    "-----END OPENSSH PRIVATE KEY-----" }) + "\n";
+                using (var ms = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(testKey)))
+                {
+                    var pkf = new Renci.SshNet.PrivateKeyFile(ms);
+                    Expect(pkf.HostKeyAlgorithms != null && pkf.HostKeyAlgorithms.Any(), "đọc được private key ed25519 (BouncyCastle nhúng nạp OK, thuật toán: " + string.Join(",", pkf.HostKeyAlgorithms.Select(a => a.Name)) + ")");
+                }
+                var scpOk = TreSSH.Scp.SafeScp.Create(new Renci.SshNet.ConnectionInfo("localhost", 22, "u", new Renci.SshNet.PasswordAuthenticationMethod("u", "p")));
+                Expect(scpOk.RemotePathTransformation == Renci.SshNet.RemotePathTransformation.ShellQuote, "SafeScp.Create dùng ShellQuote (không phải DoubleQuote mặc định)");
+                scpOk.Dispose();
+                var ver = typeof(Renci.SshNet.ScpClient).Assembly.GetName().Version;
+                Expect(ver.Major >= 2026, "SSH.NET đã nạp là bản vá >= 2026 (thực tế " + ver + ")");
 
                 // ---- Cảnh báo: thẻ đỏ khi có cảnh báo ----
                 Func<bool, int> redBorder = withAlert =>
@@ -352,6 +396,9 @@ namespace TreSSH
                 Expect(Monitor.ProcessPage.ConfirmText("s", new Monitor.ProcInfo { Pid = 1500, User = "root", Args = "sshd: root@pts/0", RssKb = 1 }, Monitor.ProcessKiller.Term).Contains("MẤT KẾT NỐI SSH"), "dừng sshd → cảnh báo có thể mất kết nối SSH");
 
                 // ---- Biểu đồ lịch sử CPU / mạng / đĩa ----
+                // Chỉ đếm điểm ảnh ở vùng KHÔNG có chữ (nửa trái biểu đồ — nhãn nằm ở góc phải — hoặc phần dưới dải nhãn), và dùng
+                // vị từ theo SẮC ĐỘ nhận được cả đường mảnh bị khử răng cưa (độ phủ ≥ 25%). Ngưỡng màu cứng cho kết quả sai trên
+                // Windows thật: nền nhiễu do viền ClearType của chữ, còn đường 1,5px sát đáy bị khử răng cưa nên nhạt hơn ngưỡng.
                 var t0 = new DateTime(2026, 1, 1, 12, 0, 0);
                 Func<double, double?, double?, double?, double?, int, Monitor.HostMetric> mkSample = (cpu, nd, nu, ir, iw, sec) => new Monitor.HostMetric
                 {
@@ -359,6 +406,12 @@ namespace TreSSH
                     MemTotal = 8e9, MemUsed = 8e8, DiskSize = 1e11, DiskUsed = 4e10,
                     HasNet = nd.HasValue, NetDown = nd ?? 0, NetUp = nu ?? 0, HasIo = ir.HasValue, IoRead = ir ?? 0, IoWrite = iw ?? 0
                 };
+                Func<System.Drawing.Color, bool> bluish = c => c.B - c.R > 40 && c.B > c.G + 10;                                          // ↓ nhận (xanh dương)
+                Func<System.Drawing.Color, bool> tealish = c => c.G - c.R > 25 && c.B - c.R > 15 && Math.Abs(c.G - c.B) < 40;            // đọc (xanh ngọc)
+                Func<System.Drawing.Color, bool> coralish = c => c.R - c.B > 30 && c.R > c.G + 20;                                       // ghi (cam san hô)
+                Func<System.Drawing.Rectangle, System.Drawing.Rectangle> leftFree = r => new System.Drawing.Rectangle(r.Left, r.Top, r.Width - 150, r.Height);          // trừ nhãn góc phải
+                Func<System.Drawing.Rectangle, System.Drawing.Rectangle> belowBand = r => new System.Drawing.Rectangle(r.Left, r.Top + 16, r.Width, r.Height - 16);    // trừ dải nhãn phía trên
+
                 Func<System.Collections.Generic.List<Monitor.HostMetric>, Func<Monitor.MetricCard, System.Drawing.Rectangle>, Func<System.Drawing.Color, bool>, int, int, int> countIn =
                     (samples, rectOf, pred, x0, x1) =>
                     {
@@ -376,9 +429,8 @@ namespace TreSSH
                             }
                         }
                     };
-                Func<System.Drawing.Color, bool> isTeal = c => Math.Abs(c.R - 0x2A) < 24 && Math.Abs(c.G - 0x9D) < 24 && Math.Abs(c.B - 0x8F) < 24;
-                Func<System.Drawing.Color, bool> isCoral = c => Math.Abs(c.R - 0xE7) < 24 && Math.Abs(c.G - 0x6F) < 24 && Math.Abs(c.B - 0x51) < 24;
-                Func<Monitor.MetricCard, System.Drawing.Rectangle> netR = c => c.NetChart, ioR = c => c.IoChart;
+                Func<Monitor.MetricCard, System.Drawing.Rectangle> netFree = c => leftFree(c.NetChart), ioFree = c => leftFree(c.IoChart);
+                Func<Monitor.MetricCard, System.Drawing.Rectangle> netBody = c => belowBand(c.NetChart);
                 Func<int, int, Func<int, Monitor.HostMetric>, System.Collections.Generic.List<Monitor.HostMetric>> series = (from, to, f) =>
                 {
                     var l = new System.Collections.Generic.List<Monitor.HostMetric>();
@@ -386,45 +438,56 @@ namespace TreSSH
                     return l;
                 };
 
-                // 1) Có lịch sử → vẽ đường; chỉ 1 mẫu → chưa có đường để vẽ
-                var ramp = series(0, 117, sec => mkSample(20 + sec / 6, sec * 3e4, 1e5, 1.5e6, (sec / 3 % 10) * 2e6, sec));
-                int netLine = countIn(ramp, netR, isBlue, 0, 9999);
-                int netOne = countIn(series(0, 0, sec => mkSample(20, 1e6, 1e5, 1e6, 1e6, sec)), netR, isBlue, 0, 9999);
-                Expect(netLine > 150 && netOne < 30, "biểu đồ mạng vẽ đường khi có lịch sử (" + netOne + " → " + netLine + " px xanh dương)");
-                int tealN = countIn(ramp, ioR, isTeal, 0, 9999), coralN = countIn(ramp, ioR, isCoral, 0, 9999);
+                // 1) Có lịch sử → vẽ đường; chỉ 1 mẫu → chưa có đường (chỉ một chấm)
+                var flatHist = series(0, 150, sec => mkSample(20, 4e5, 1e6, 1.5e5, 4e5, sec));
+                int netLine = countIn(flatHist, netFree, bluish, 0, 9999);
+                int netOne = countIn(series(0, 0, sec => mkSample(20, 4e5, 1e6, 1.5e5, 4e5, sec)), netFree, bluish, 0, 9999);
+                Expect(netLine > 100 && netOne < 25, "biểu đồ mạng vẽ đường khi có lịch sử (1 mẫu: " + netOne + " px → 50 mẫu: " + netLine + " px)");
+                int tealN = countIn(flatHist, ioFree, tealish, 0, 9999), coralN = countIn(flatHist, ioFree, coralish, 0, 9999);
                 Expect(tealN > 40 && coralN > 40, "biểu đồ đĩa vẽ cả đường đọc (xanh ngọc " + tealN + " px) và ghi (cam " + coralN + " px)");
 
-                // 2) CHỖ ĐỨT: server mất kết nối 55s → khoảng giữa phải TRỐNG, không được nối liền
-                Func<int, Monitor.HostMetric> flat = sec => mkSample(20, 1e6, 1e5, 1e6, 1e6, sec);
+                // 2) CHỖ ĐỨT: server mất kết nối ~55s → khoảng giữa phải TRỐNG, không được nối liền
+                Func<int, Monitor.HostMetric> flat = sec => mkSample(20, 4e5, 1e6, 1e6, 1e6, sec);     // ↓ ở ~38% chiều cao, nằm dưới dải nhãn
                 var withGap = series(0, 45, flat); withGap.AddRange(series(100, 145, flat));
                 var noGap = series(0, 145, flat);
-                int gapMid = countIn(withGap, netR, isBlue, 185, 265);         // khoảng t≈50..95s
-                int gapLeft = countIn(withGap, netR, isBlue, 90, 165);
-                int gapRight = countIn(withGap, netR, isBlue, 285, 360);
-                int contMid = countIn(noGap, netR, isBlue, 185, 265);
-                Expect(gapMid == 0 && gapLeft > 20 && gapRight > 20, "mất kết nối → biểu đồ ĐỨT (giữa: " + gapMid + " px, hai bên: " + gapLeft + " và " + gapRight + " px)");
-                Expect(contMid > 20, "đối chứng: đo liên tục thì đường liền (" + contMid + " px)");
+                int gapMid = countIn(withGap, netBody, bluish, 185, 265);          // khoảng t≈50..95s
+                int gapLeft = countIn(withGap, netBody, bluish, 90, 165);
+                int gapRight = countIn(withGap, netBody, bluish, 285, 360);
+                int contMid = countIn(noGap, netBody, bluish, 185, 265);
+                Expect(gapMid == 0 && gapLeft > 15 && gapRight > 15, "mất kết nối → biểu đồ ĐỨT (giữa: " + gapMid + " px, hai bên: " + gapLeft + " và " + gapRight + " px)");
+                Expect(contMid > 15, "đối chứng: đo liên tục thì đường liền (" + contMid + " px)");
 
-                // 3) Thang trục Y: lưu lượng lớn chạm đỉnh; nhiễu 84 B/s KHÔNG bị phóng đại lên đầy biểu đồ
-                Func<Monitor.MetricCard, System.Drawing.Rectangle> netTop = c => new System.Drawing.Rectangle(c.NetChart.Left, c.NetChart.Top, c.NetChart.Width, 9);
-                Func<Monitor.MetricCard, System.Drawing.Rectangle> netUpperHalf = c => new System.Drawing.Rectangle(c.NetChart.Left, c.NetChart.Top, c.NetChart.Width, c.NetChart.Height / 2);
-                Func<Monitor.MetricCard, System.Drawing.Rectangle> netBottom = c => new System.Drawing.Rectangle(c.NetChart.Left, c.NetChart.Bottom - 8, c.NetChart.Width, 8);
-                var heavy = series(0, 57, sec => mkSample(20, 5e6, 1e5, 1, 1, sec));
-                var idle = series(0, 57, sec => mkSample(20, 84, 84, 1, 1, sec));
-                int heavyTop = countIn(heavy, netTop, isBlue, 0, 300), idleUpper = countIn(idle, netUpperHalf, isBlue, 0, 9999), idleBottom = countIn(idle, netBottom, isBlue, 0, 9999);
+                // 3) Thang trục Y: lưu lượng lớn chạm đỉnh; nhiễu 84 B/s KHÔNG bị phóng đại lên giữa biểu đồ
+                Func<Monitor.MetricCard, System.Drawing.Rectangle> topRows = c => { var r = leftFree(c.NetChart); return new System.Drawing.Rectangle(r.Left, r.Top, r.Width, 9); };
+                Func<Monitor.MetricCard, System.Drawing.Rectangle> midRows = c => { var r = leftFree(c.NetChart); return new System.Drawing.Rectangle(r.Left, r.Top + 6, r.Width, r.Height - 6 - 6); };
+                Func<Monitor.MetricCard, System.Drawing.Rectangle> bottomRows = c => { var r = leftFree(c.NetChart); return new System.Drawing.Rectangle(r.Left, r.Bottom - 5, r.Width, 5); };
+                var heavy = series(0, 90, sec => mkSample(20, 5e6, 1e5, 1, 1, sec));
+                var idle = series(0, 90, sec => mkSample(20, 84, 84, 1, 1, sec));
+                int heavyTop = countIn(heavy, topRows, bluish, 0, 9999);
+                int idleMid = countIn(idle, midRows, bluish, 0, 9999), idleBottom = countIn(idle, bottomRows, bluish, 0, 9999);
                 Expect(heavyTop > 10, "lưu lượng 5 MB/s → đường chạm gần đỉnh biểu đồ (" + heavyTop + " px)");
-                Expect(idleUpper == 0 && idleBottom > 5, "nhiễu 84 B/s → đường nằm sát đáy, không phóng đại (nửa trên: " + idleUpper + " px, đáy: " + idleBottom + " px)");
+                Expect(idleMid == 0 && idleBottom > 5, "nhiễu 84 B/s → đường nằm sát đáy, không phóng đại (giữa: " + idleMid + " px, đáy: " + idleBottom + " px)");
 
-                // 4) Máy không có số liệu mạng/đĩa → không vẽ đường nào
+                // 4) Máy không có số liệu mạng/đĩa → không có dữ liệu để vẽ (kiểm bằng logic, không bằng điểm ảnh)
                 var noNetIo = series(0, 57, sec => mkSample(20, null, null, null, null, sec));
-                Expect(countIn(noNetIo, netR, isBlue, 0, 9999) == 0, "không có số liệu mạng → biểu đồ mạng không vẽ đường");
-                Expect(countIn(noNetIo, ioR, isTeal, 0, 9999) == 0 && countIn(noNetIo, ioR, isCoral, 0, 9999) == 0, "không có số liệu đĩa → biểu đồ đĩa không vẽ đường");
+                using (var nc = new Monitor.MetricCard("srv-test"))
+                {
+                    nc.CreateControl();
+                    foreach (var sm in noNetIo) nc.Apply(sm);
+                    Expect(nc.ChartHasData(0) && !nc.ChartHasData(1) && !nc.ChartHasData(2), "không có số liệu mạng/đĩa → chỉ biểu đồ CPU có dữ liệu");
+                }
+                using (var hc2 = new Monitor.MetricCard("srv-test"))
+                {
+                    hc2.CreateControl();
+                    foreach (var sm in flatHist) hc2.Apply(sm);
+                    Expect(hc2.ChartHasData(0) && hc2.ChartHasData(1) && hc2.ChartHasData(2), "có đủ số liệu → cả ba biểu đồ có dữ liệu");
+                }
 
                 // 5) Rê chuột: số chính xác cùng thời điểm ở cả ba biểu đồ
                 using (var hc = new Monitor.MetricCard("srv-test"))
                 {
                     hc.CreateControl();
-                    foreach (var sm in ramp) hc.Apply(sm);
+                    foreach (var sm in series(0, 117, sec => mkSample(20 + sec / 6, sec * 3e4, 1e5, 1.5e6, (sec / 3 % 10) * 2e6, sec))) hc.Apply(sm);
                     Expect(hc.Readout(0) == null, "chưa rê chuột → không có số đọc");
                     hc.HoverAtX(hc.CpuChart.Right - 2);
                     var r0 = hc.Readout(0); var r1 = hc.Readout(1); var r2 = hc.Readout(2);
@@ -441,6 +504,7 @@ namespace TreSSH
                     hn.HoverAtX(hn.CpuChart.Right - 2);
                     Expect(hn.Readout(1) != null && hn.Readout(1).Contains("—"), "rê chuột trên máy không có mạng → hiện '—', không phải số 0");
                 }
+
                 return _selfFail == 0 ? 0 : 1;
             }
             catch (Exception ex)

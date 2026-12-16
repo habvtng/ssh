@@ -165,14 +165,14 @@ namespace TreSSH.Monitor
             {
                 var poller = e.Poller;
                 var m = await Task.Run(() => poller.Sample());
-                if (!e.Dead && !_disposed) Handle(e, m);
+                if (!e.Dead && !_disposed) HandleResult(e, m);
             }
             catch { /* thẻ đã bị hủy giữa chừng */ }
             finally { e.Busy = false; }
         }
 
         // Chạy trên UI thread sau mỗi lần đo: cập nhật thẻ, đánh giá ngưỡng, ghi nhật ký, báo ra ngoài.
-        void Handle(Entry e, HostMetric m)
+        void HandleResult(Entry e, HostMetric m)
         {
             e.Card.Apply(m);
             var events = _engine.Evaluate(e.Host.Id, e.Host.Display, m, DateTime.Now);

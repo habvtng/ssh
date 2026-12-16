@@ -1,15 +1,20 @@
 # Tre SSH — bản Windows viết riêng bằng C# (WinForms)
 
-Dành cho **Windows đời cũ** (Windows 8 / Server 2012 trở lên), nơi bản Tauri không chạy được:
+Dành cho máy Windows **không chạy được bản Tauri** (thiếu WebView2/UCRT — Windows 7/8/Server 2012…), và cho ai muốn một file `.exe` nhỏ gọn không cần cài đặt:
 
 | | Bản Tauri (`desktop/`) | Bản C# này (`winapp/`) |
 |---|---|---|
 | Giao diện | WebView2 (Edge) | WinForms — vẽ bằng Win32 có sẵn |
-| Runtime cần có | WebView2 Runtime + UCRT | **.NET Framework 4.5 — có sẵn trong Windows 8/Server 2012** |
-| Kích thước | ~416 MB (kèm WebView2 offline) | **1.7 MB, một file .exe** |
+| Runtime cần có | WebView2 Runtime + UCRT | **.NET Framework 4.6.2** — Windows 10 1607+ / Server 2016+ có sẵn; **Windows 8 / Server 2012 phải cài thêm** |
+| Kích thước | ~416 MB (kèm WebView2 offline) | **~7 MB, một file .exe** (đã nhúng sẵn các thư viện) |
 | Tính năng | đủ (terminal, SFTP, snippet…) | **terminal SSH** + quản lý server + duyệt/copy file (SFTP) |
 
 Không cần cài đặt: chép `TreSSH.exe` vào máy rồi chạy.
+
+> **Đổi từ .NET 4.5 lên 4.6.2 (cố ý):** bản trước nhắm `net45` (có sẵn trên Windows 8/Server 2012) với SSH.NET 2020.0.2. Bản đó
+> dính 2 lỗ hổng `ScpClient` nên không được dùng SCP. Bản vá (SSH.NET ≥ 2026.0.0) chỉ còn hỗ trợ `net462` trở lên, nên đã nâng
+> theo. Hệ quả: máy Windows 8 / Server 2012 **phải cài .NET Framework 4.6.2** (bản cài offline của Microsoft) trước khi chạy.
+> Máy Windows 10 1607+ / Server 2016+ không cần làm gì.
 
 ## Dùng thế nào
 
@@ -138,16 +143,16 @@ của .NET Framework lấy từ NuGet:
 
 ```bash
 cd winapp
-dotnet build -c Release        # → bin/Release/net45/TreSSH.exe
+dotnet build -c Release        # → bin/Release/net462/TreSSH.exe
 ```
 
 ### Kiểm thử
 
 ```bash
-# 203 ca: parser terminal + số đo + cảnh báo (đồng hồ giả lập) + tiến trình/kill + lịch sử biểu đồ (chạy được trên macOS/Linux, không cần server)
+# 206 ca: parser terminal + số đo + cảnh báo (đồng hồ giả lập) + tiến trình/kill + lịch sử biểu đồ + cổng SCP an toàn (chạy được trên macOS/Linux, không cần server)
 dotnet run --project winapp.tests
 
-# 55 ca tích hợp với sshd THẬT: terminal (lệnh, màu, tiếng Việt, đổi cỡ cửa sổ, exit) + SFTP + copy 4 chiều + đo CPU/RAM/mạng/đĩa + cảnh báo + liệt kê/dừng tiến trình thật
+# 65 ca tích hợp với sshd THẬT: terminal (lệnh, màu, tiếng Việt, đổi cỡ cửa sổ, exit) + SFTP + copy 4 chiều + đo CPU/RAM/mạng/đĩa + cảnh báo + liệt kê/dừng tiến trình + SCP an toàn (gồm server độc hại giả)
 docker run -d --name tre-sshd -p 2299:22 alpine:3.20 sh -c "apk add --no-cache openssh openssh-sftp-server bash >/dev/null \
   && ssh-keygen -A >/dev/null && echo 'root:treTest123' | chpasswd \
   && sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin yes/; s/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config \
@@ -162,20 +167,21 @@ CI: [`.github/workflows/windows-csharp.yml`](../.github/workflows/windows-csharp
 
 ## Ghi chú kỹ thuật
 
-- `TargetFramework=net45` là **cố ý** — đó là bản .NET Framework in-box của Windows 8/Server 2012.
-  Nâng lên net462/net48 là máy đời đó phải cài thêm runtime, đúng cái bẫy đang muốn tránh.
-- `SSH.NET 2020.0.2` là bản cuối còn asset `net40` (chạy được trên 4.5). Bản mới hơn đòi net462.
-- Hai DLL phụ thuộc được **nhúng vào .exe** (target `NhungDll` trong `.csproj`) và nạp lại lúc chạy
-  bằng `AppDomain.AssemblyResolve` (xem `Program.cs`) → phát hành đúng một file.
+- `TargetFramework=net462` là mức thấp nhất mà **SSH.NET 2026.x** (bản đã vá lỗ hổng `ScpClient`) còn hỗ trợ — xem ghi chú ở đầu file.
+  Muốn chạy lại trên .NET 4.5 thì phải lùi về SSH.NET 2020.0.2 và **không được dùng SCP** (mất cả bản vá).
+- Các DLL phụ thuộc (SSH.NET, BouncyCastle, Newtonsoft.Json, System.Memory… — 14 file) được **nhúng vào .exe** (target `NhungDll`
+  trong `.csproj`) và nạp lại lúc chạy bằng `AppDomain.AssemblyResolve` (xem `Program.cs`) → phát hành đúng một file.
+  Selftest CI đọc một private key ed25519 để chắc chắn BouncyCastle nhúng nạp được trên Windows thật.
 - Kiến trúc: `IFileSource` (trong `FileSources.cs`) có 2 hiện thực `LocalSource` / `SftpSource`,
   nên `Transfer.Copy` chỉ viết một lần mà chạy đủ 4 chiều máy↔server, server↔server, máy↔máy.
 - **Terminal** gồm 4 lớp, tách để test được: `Terminal/TerminalScreen.cs` (parser VT100/xterm → lưới ký tự,
   không phụ thuộc WinForms) → `TermSession.cs` (SSH.NET `ShellStream`) → `TerminalView.cs` (vẽ GDI + phím + chuột)
   → `TerminalTab.cs` (tab, kết nối lại).
-- **Bẫy SSH.NET 2020.0.2** (đã gặp khi test với sshd thật, đừng quên): `ShellStream.Read` **không chặn chờ**
-  (hết dữ liệu là trả 0 ngay) nên phải chờ bằng sự kiện `DataReceived`; không có sự kiện `Closed` nên đọc
-  `IsOpen` của kênh nội bộ; không có API đổi cỡ cửa sổ nên gọi `SendWindowChangeRequest` bằng reflection.
-  Hai việc sau đều đi qua reflection vào `ShellStream._channel` — nâng SSH.NET lên bản khác thì chạy lại test tích hợp.
+- **Terminal và SSH.NET:** bản 2020.0.2 buộc phải lách 3 chỗ (`ShellStream.Read` không chặn chờ; không có sự kiện `Closed`;
+  không có API đổi cỡ cửa sổ → phải gọi `SendWindowChangeRequest` bằng reflection vào `ShellStream._channel`). Từ SSH.NET 2026 đã có
+  `ShellStream.Closed` và `ChangeWindowSize` công khai nên **không còn reflection**; vòng đọc vẫn chờ bằng sự kiện nên đúng
+  dù `Read()` chặn chờ hay không. `SshCommand.ExitStatus` giờ là `int?` — `null` (server không gửi mã thoát) phải coi là **lỗi**
+  chứ không phải thành công (xem `ProcessClient.Kill`).
 - **Giám sát** (`Monitor/`): `MetricsParser` (script + phân tích, không phụ thuộc WinForms) → `MetricsPoller`
   (một `SshClient` giữ lâu, không ném lỗi — lỗi nằm trong `HostMetric.Error`) → `MetricCard`/`MonitorPage`.
   Script lấy 2 mẫu `/proc/stat` cách 0,5s trong cùng một lần chạy nên không cần giữ trạng thái giữa các lần đo
@@ -200,6 +206,16 @@ CI: [`.github/workflows/windows-csharp.yml`](../.github/workflows/windows-csharp
   `OnFormClosing` (`Visible = false; Dispose()`), nếu không nó nằm lại ở khay đến khi rê chuột qua.
 - **Giới hạn terminal hiện tại:** chưa có chuột cho vim/tmux (mouse reporting), chưa vẽ ký tự rộng 2 ô (CJK/emoji),
   chưa chia pane, chưa có theme tùy chỉnh. **Giám sát** chưa chạy nền khi đóng tab (xem mục Cảnh báo), chưa cảnh báo theo mạng/đĩa I/O, và lịch sử biểu đồ không được lưu lại giữa các lần mở app.
-- **Lỗ hổng đã biết của SSH.NET 2020.0.2:** GHSA-mggc-4xg6-vcxf và GHSA-q939-rpr3-3284 — cả hai nằm ở `ScpClient`.
-  App chỉ dùng `SftpClient` + `ShellStream` nên không bị ảnh hưởng. **Đừng thêm `ScpClient`** nếu chưa nâng
-  SSH.NET lên ≥ 2026.0.0 (bản đó không còn target net45 → phải bỏ ràng buộc chạy trên Windows 8/Server 2012).
+- **SCP — chỉ được dùng qua `SafeScp.Create()`** (`Scp/SafeScp.cs`). Nâng SSH.NET lên ≥ 2026.0.0 **không tự làm SCP an toàn**:
+  - *GHSA-q939-rpr3-3284* (server độc hại ghi file ra ngoài thư mục đích khi tải đệ quy qua tên `../`): **đã vá bằng việc nâng phiên bản**
+    — client ném `ScpException`. Đã kiểm chứng bằng một server SCP giả độc hại: bản 2020.0.2 ghi được file/thư mục ra ngoài, bản 2026.0.1 thì không.
+  - *GHSA-mggc-4xg6-vcxf* (chèn lệnh qua đường dẫn): bản vá **không đổi cách quote mặc định** (`DoubleQuote`) — chỉ đánh dấu lỗi thời
+    các constructor tự chọn mặc định và thêm constructor bắt buộc truyền cách quote. Đã kiểm chứng trên sshd thật: tải file tên
+    `evil$(touch PWNED).txt` bằng constructor mặc định **vẫn chạy lệnh `touch PWNED` trên server, cả ở 2020.0.2 lẫn 2026.0.1**;
+    với `RemotePathTransformation.ShellQuote` thì tải đúng nội dung và không chạy lệnh nào.
+  - Vì vậy: `winapp.csproj` đặt `WarningsAsErrors=CS0618` (gọi constructor lỗi thời = lỗi biên dịch), và `winapp.tests` quét mã
+    nguồn — ngoài `SafeScp.cs` không được có `new ScpClient(` hay `RemotePathTransformation.DoubleQuote/None`.
+  - Giới hạn: `ShellQuote` giả định server dùng shell POSIX (bash/dash/ash/zsh) — đúng với Linux. Server dùng shell lạ (csh, thiết bị
+    mạng) thì dùng SFTP (`SftpClient`, không qua shell nên không có loại lỗi này). SSH.NET khuyến nghị SFTP khi có thể.
+  - Hiện app chưa có tính năng nào dùng SCP (copy file vẫn qua SFTP); `SafeScp` là cổng sẵn sàng khi cần, ví dụ cho server tắt
+    subsystem SFTP.

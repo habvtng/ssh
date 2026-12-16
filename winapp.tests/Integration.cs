@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using Renci.SshNet;
+using Renci.SshNet.Common;
 using TreSSH.Term;
 
 namespace TreSSH.Tests
@@ -239,7 +240,7 @@ namespace TreSSH.Tests
                 }
 
                 // 7) Người dùng thường không được dừng tiến trình của root
-                var mk = admin.RunCommand("adduser -D -s /bin/sh bob && echo 'bob:BobTest456' | chpasswd");
+                var mk = admin.RunCommand("(id bob >/dev/null 2>&1 || adduser -D -s /bin/sh bob) && echo 'bob:BobTest456' | chpasswd"); // chạy lại được dù user đã tồn tại
                 Check(mk.ExitStatus == 0, "tạo user thường 'bob' để thử quyền", mk.Error);
                 int rootProc = spawn("sh -c 'exec sleep 779'"); spawned.Add(rootProc);
                 Thread.Sleep(500);
@@ -254,6 +255,80 @@ namespace TreSSH.Tests
                 }
 
                 foreach (var pid in spawned) admin.RunCommand("kill -9 " + pid + " 2>/dev/null");
+            }
+
+            Console.WriteLine("Tích hợp: SCP an toàn (SSH.NET ≥ 2026 + ShellQuote) trên sshd thật");
+            using (var adm = new SshClient(ci()))
+            {
+                adm.Connect();
+                Func<string, string> sh = c => { var r = adm.RunCommand(c); return (r.Result + r.Error).Trim(); };
+                sh("rm -rf \"$HOME/PWNED\" " + root + "/evil* " + root + "/scp_*");
+
+                // 1) Khứ hồi nhị phân 300KB
+                var blob = Enumerable.Range(0, 300 * 1024).Select(k => (byte)(k * 13)).ToArray();
+                using (var scp = TreSSH.Scp.SafeScp.Create(ci()))
+                {
+                    scp.Connect();
+                    scp.Upload(new MemoryStream(blob), root + "/scp_up.bin");
+                    var got = new MemoryStream(); scp.Download(root + "/scp_up.bin", got);
+                    Check(got.ToArray().SequenceEqual(blob), "SCP upload rồi download 300KB khớp từng byte");
+                }
+
+                // 2) Tải đệ quy một thư mục bình thường
+                sh("mkdir -p " + root + "/scp_t/sub && echo A > " + root + "/scp_t/a.txt && echo B > " + root + "/scp_t/sub/b.txt");
+                var dlDir = Path.Combine(Path.GetTempPath(), "tre-scp-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                Directory.CreateDirectory(dlDir);
+                using (var scp = TreSSH.Scp.SafeScp.Create(ci()))
+                {
+                    scp.Connect();
+                    scp.Download(root + "/scp_t", new DirectoryInfo(dlDir));
+                    Check(File.Exists(Path.Combine(dlDir, "a.txt")) && File.ReadAllText(Path.Combine(dlDir, "sub", "b.txt")).Trim() == "B", "SCP tải đệ quy thư mục lồng nhau");
+                }
+                try { Directory.Delete(dlDir, true); } catch { }
+
+                // 3) CHÈN LỆNH qua tên file: tên chứa $(...) — shell phía server diễn giải bên trong nháy kép.
+                sh("f='" + root + "/evil$(touch PWNED).txt'; echo hi > \"$f\"");
+                Check(sh("ls " + root + " | grep -c evil") == "1", "tạo được file có tên độc hại (nháy đơn → chưa chạy lệnh)");
+                Check(sh("test -e \"$HOME/PWNED\" && echo YES || echo NO") == "NO", "tạo file KHÔNG làm lệnh chạy");
+                using (var scp = TreSSH.Scp.SafeScp.Create(ci()))
+                {
+                    scp.Connect();
+                    var ms = new MemoryStream(); scp.Download(root + "/evil$(touch PWNED).txt", ms);
+                    Check(System.Text.Encoding.UTF8.GetString(ms.ToArray()).Trim() == "hi", "SafeScp tải ĐÚNG file tên có $(...) (đường dẫn được quote nguyên văn)");
+                }
+                Check(sh("test -e \"$HOME/PWNED\" && echo YES || echo NO") == "NO", "SafeScp: lệnh nhúng trong tên file KHÔNG chạy trên server");
+
+                // Thông tin (không tính đạt/hỏng): constructor mặc định cũ của chính SSH.NET có còn chèn lệnh được không?
+                sh("rm -f \"$HOME/PWNED\"");
+#pragma warning disable CS0618
+                try { using (var bad = new ScpClient(ci())) { bad.Connect(); bad.Download(root + "/evil$(touch PWNED).txt", new MemoryStream()); } } catch { }
+#pragma warning restore CS0618
+                Console.WriteLine("       (thông tin) constructor mặc định cũ của SSH.NET " +
+                    (sh("test -e \"$HOME/PWNED\" && echo YES || echo NO") == "YES" ? "VẪN bị chèn lệnh — đây là lý do bắt buộc dùng SafeScp.Create()" : "không bị chèn lệnh trên máy này"));
+                sh("rm -rf \"$HOME/PWNED\" " + root + "/evil*");
+
+                // 4) SERVER ĐỘC HẠI: trả tên chứa ../ khi tải đệ quy (path traversal, GHSA-q939-rpr3-3284). Dựng bằng một "scp" giả
+                //    nói đúng giao thức SCP rồi thay tạm /usr/bin/scp; luôn khôi phục bản thật ở finally.
+                var evilBase = Path.Combine(Path.GetTempPath(), "tre-scp-evil-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                var evilDl = Directory.CreateDirectory(Path.Combine(evilBase, "dl"));
+                bool threw = false;
+                try
+                {
+                    sh("[ -e /usr/bin/scp.real ] || cp /usr/bin/scp /usr/bin/scp.real");
+                    sh("cat > /usr/bin/scp <<'EOS'\n#!/bin/sh\nrd() { dd bs=1 count=1 2>/dev/null >/dev/null; }\nrd\nprintf 'D0755 0 top\\n'; rd\nprintf 'C0644 5 ../ESCAPED_FILE.txt\\n'; rd\nprintf 'hello'; printf '\\000'; rd\nprintf 'D0755 0 ../EVIL_DIR\\n'; rd\nprintf 'C0644 5 pwn.txt\\n'; rd\nprintf 'hello'; printf '\\000'; rd\nprintf 'E\\n'; rd\nprintf 'E\\n'; rd\nEOS\nchmod +x /usr/bin/scp");
+                    using (var scp = TreSSH.Scp.SafeScp.Create(ci()))
+                    {
+                        scp.Connect();
+                        try { scp.Download(root + "/bat-ky", evilDl); } catch (ScpException) { threw = true; }
+                    }
+                }
+                finally { sh("[ -e /usr/bin/scp.real ] && mv -f /usr/bin/scp.real /usr/bin/scp"); }
+                Check(threw, "server độc hại trả tên '../' → client ném ScpException");
+                Check(!File.Exists(Path.Combine(evilBase, "ESCAPED_FILE.txt")) && !Directory.Exists(Path.Combine(evilBase, "EVIL_DIR")),
+                      "không có file/thư mục nào bị ghi ra NGOÀI thư mục đích");
+                try { Directory.Delete(evilBase, true); } catch { }
+                Check(sh("head -c 4 /usr/bin/scp | od -c | head -1").Contains("E   L   F"), "đã khôi phục scp thật của server sau bài thử");
+                sh("rm -rf " + root + "/scp_*");
             }
 
             Console.WriteLine(_fail == 0 ? "\nTÍCH HỢP: TẤT CẢ ĐẠT" : "\nTÍCH HỢP: " + _fail + " HỎNG");

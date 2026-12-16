@@ -1,11 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- net45: bản .NET Framework CÓ SẴN trong Windows 8 / Server 2012, người dùng không phải
-       cài thêm runtime nào. Đừng nâng TargetFramework nếu vẫn cần chạy trên máy đời đó.
+  <!-- net462: mức thấp nhất mà SSH.NET 2026.x (bản đã vá lỗ hổng ScpClient) còn hỗ trợ. Windows 10 1607+ / Server 2016+
+       có sẵn .NET Framework 4.6.2; Windows 8 / Server 2012 phải cài thêm (xem winapp/README.md).
+       Trước đây là net45 (có sẵn trên Windows 8/Server 2012) với SSH.NET 2020.0.2 — bản đó dính 2 lỗ hổng ScpClient
+       (GHSA-mggc-4xg6-vcxf, GHSA-q939-rpr3-3284) nên không được dùng SCP. Chuyển lên net462 để dùng ScpClient được an toàn.
        Reference assemblies lấy từ NuGet nên build được cả trên macOS/Linux (dotnet build). -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net45</TargetFramework>
+    <TargetFramework>net462</TargetFramework>
     <AssemblyName>TreSSH</AssemblyName>
     <RootNamespace>TreSSH</RootNamespace>
     <LangVersion>7.3</LangVersion>
@@ -16,6 +18,9 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <DebugType>embedded</DebugType>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <!-- Constructor ScpClient không truyền cách quote đã bị SSH.NET đánh dấu lỗi thời (CS0618) vì chèn lệnh được.
+         Biến thành lỗi biên dịch: chỉ được tạo SCP qua TreSSH.Scp.SafeScp.Create(). -->
+    <WarningsAsErrors>$(WarningsAsErrors);CS0618</WarningsAsErrors>
   </PropertyGroup>
 
   <ItemGroup>
@@ -25,10 +30,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- SSH/SFTP thuần .NET. 2020.0.2 là bản cuối còn asset net40 (chạy trên .NET 4.5). -->
-    <PackageReference Include="SSH.NET" Version="2020.0.2" />
+    <!-- SSH/SFTP/SCP thuần .NET. >= 2026.0.0 đã vá 2 lỗ hổng ScpClient của các bản cũ. -->
+    <PackageReference Include="SSH.NET" Version="2026.0.1" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
-    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net45" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net462" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 
   <!-- Nhúng các DLL phụ thuộc vào chính .exe (Program.cs nạp lại lúc chạy) để phát hành

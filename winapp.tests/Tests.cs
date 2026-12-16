@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using TreSSH.Monitor;
 using TreSSH.Term;
@@ -62,6 +63,7 @@ namespace TreSSH.Tests
             Alerts();
             Processes();
             History();
+            ScpGuard();
 
             Console.WriteLine(_fail == 0 ? "\nTẤT CẢ ĐỀU ĐẠT" : "\nCÓ " + _fail + " TEST HỎNG");
             return _fail == 0 ? 0 : 1;
@@ -604,6 +606,40 @@ namespace TreSSH.Tests
             Eq(0, MetricHistory.Nearest(w, T0.AddSeconds(-100)), "trước mẫu đầu → mẫu đầu");
             Eq(3, MetricHistory.Nearest(w, T0.AddSeconds(500)), "sau mẫu cuối → mẫu cuối");
             Eq(-1, MetricHistory.Nearest(new List<MetricSample>(), T0), "rỗng → -1");
+        }
+
+        // ---- Cổng chặn dùng SCP không an toàn ----
+        static void ScpGuard()
+        {
+            Console.WriteLine("Kiểm thử cổng SCP an toàn");
+            // Tìm thư mục winapp/ đi ngược từ thư mục hiện tại (chạy được từ gốc repo hay từ winapp.tests).
+            string dir = Directory.GetCurrentDirectory(), src = null;
+            for (int i = 0; i < 6 && dir != null; i++, dir = Directory.GetParent(dir)?.FullName)
+                if (Directory.Exists(Path.Combine(dir, "winapp", "Scp"))) { src = Path.Combine(dir, "winapp"); break; }
+            if (src == null) { Console.WriteLine("  (bỏ qua: không thấy thư mục winapp/ từ " + Directory.GetCurrentDirectory() + ")"); return; }
+
+            var safeFile = Path.GetFullPath(Path.Combine(src, "Scp", "SafeScp.cs"));
+            var violations = new List<string>();
+            int scanned = 0;
+            foreach (var f in Directory.GetFiles(src, "*.cs", SearchOption.AllDirectories))
+            {
+                if (f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) || f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)) continue;
+                scanned++;
+                int n = 0;
+                foreach (var raw in File.ReadAllLines(f))
+                {
+                    n++;
+                    var line = raw.Trim();
+                    if (line.StartsWith("//")) continue;                     // chú thích giải thích được phép nhắc tên
+                    bool isGate = Path.GetFullPath(f) == safeFile;
+                    if (line.Contains("new ScpClient(") && !isGate) violations.Add(Path.GetFileName(f) + ":" + n + "  " + line);
+                    if (line.Contains("RemotePathTransformation.DoubleQuote") || line.Contains("RemotePathTransformation.None")) violations.Add(Path.GetFileName(f) + ":" + n + "  " + line);
+                }
+            }
+            Check(scanned > 10, "quét được mã nguồn winapp (" + scanned + " file)");
+            Check(violations.Count == 0, "không có `new ScpClient(` ngoài SafeScp.cs và không dùng cách quote không an toàn",
+                  string.Join(" | ", violations));
+            Check(File.ReadAllText(safeFile).Contains("RemotePathTransformation.ShellQuote"), "cổng SafeScp dùng ShellQuote");
         }
 
         static string LineText(Cell[] line)

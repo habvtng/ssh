@@ -51,7 +51,7 @@ namespace TreSSH.Monitor
 
             var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 36, Padding = new Padding(8, 4, 8, 0), WrapContents = false };
             var refresh = new Button { Text = "Làm mới", AutoSize = true };
-            refresh.Click += async (s, e) => await Refresh();
+            refresh.Click += async (s, e) => await RefreshAsync();
             bar.Controls.Add(new Label { Text = "Lọc:", AutoSize = true, Padding = new Padding(0, 6, 4, 0) });
             bar.Controls.Add(_filter);
             bar.Controls.Add(_hideKernel);
@@ -90,19 +90,19 @@ namespace TreSSH.Monitor
             _btnTerm.Click += async (s, e) => await StopSelected(ProcessKiller.Term);
             _btnKill.Click += async (s, e) => await StopSelected(ProcessKiller.Kill);
             _auto.CheckedChanged += (s, e) => { if (_auto.Checked) _timer.Start(); else _timer.Stop(); };
-            _timer.Tick += async (s, e) => { if (_auto.Checked) await Refresh(); };
+            _timer.Tick += async (s, e) => { if (_auto.Checked) await RefreshAsync(); };
 
             Controls.Add(_lv);
             Controls.Add(_status);
             Controls.Add(bar);
             _status.Text = "Đang lấy danh sách tiến trình của " + serverName + " …";
             _timer.Start();
-            var first = Refresh();     // lần đầu ngay khi mở tab
+            var first = RefreshAsync();     // lần đầu ngay khi mở tab
         }
 
         // ---------- Lấy dữ liệu ----------
 
-        public async Task Refresh()
+        public async Task RefreshAsync()
         {
             if (_busy || _disposed || _client == null) return;
             _busy = true;
@@ -274,14 +274,14 @@ namespace TreSSH.Monitor
                 _status.Text = "PID " + p.Pid + ": " + res.Message;
                 if (res.Outcome == KillOutcome.Denied || res.Outcome == KillOutcome.Failed)
                     MessageBox.Show(res.Message, "Không dừng được PID " + p.Pid, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                await Refresh();
+                await RefreshAsync();
                 return;
             }
 
             // Tín hiệu đã gửi. SIGTERM chỉ là lời đề nghị → chờ chút rồi kiểm tra thật sự đã thoát chưa.
             await Task.Delay(1200);
             if (_disposed) return;
-            await Refresh();
+            await RefreshAsync();
             bool alive = _snap.Procs.Any(x => x.Pid == p.Pid && x.StartTicks == p.StartTicks);
             if (!alive) { _status.ForeColor = Color.FromArgb(0x1F, 0x7A, 0x34); _status.Text = "✔ Đã dừng PID " + p.Pid + " (" + p.Name + ")"; }
             else if (signal == ProcessKiller.Term) { _status.ForeColor = Color.FromArgb(0xC0, 0x60, 0x00); _status.Text = "PID " + p.Pid + " chưa thoát sau SIGTERM — có thể nó đang dọn dẹp, hoặc cần 'Buộc dừng (SIGKILL)'."; }

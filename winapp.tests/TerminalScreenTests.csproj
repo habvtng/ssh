@@ -10,6 +10,9 @@
     <AssemblyName>TerminalScreenTests</AssemblyName>
     <RootNamespace>TreSSH.Tests</RootNamespace>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- Constructor ScpClient không truyền cách quote đã bị SSH.NET đánh dấu lỗi thời (CS0618) vì chèn lệnh được.
+         Biến thành lỗi biên dịch: chỉ được tạo SCP qua TreSSH.Scp.SafeScp.Create(). -->
+    <WarningsAsErrors>$(WarningsAsErrors);CS0618</WarningsAsErrors>
     <!-- Chạy được trên máy chỉ có runtime .NET mới hơn (vd 10) mà không cần cài đúng 8. -->
     <RollForward>LatestMajor</RollForward>
   </PropertyGroup>
@@ -22,6 +25,7 @@
     <Compile Include="../winapp/Monitor/AlertEngine.cs" />
     <Compile Include="../winapp/Monitor/ProcessInfo.cs" />
     <Compile Include="../winapp/Monitor/MetricHistory.cs" />
+    <Compile Include="../winapp/Scp/SafeScp.cs" />
     <Compile Include="../winapp/Monitor/ProcessClient.cs" />
     <Compile Include="../winapp/FileSources.cs" />
     <Compile Include="../winapp/Transfer.cs" />
@@ -32,7 +36,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="SSH.NET" Version="2020.0.2" />
+    <PackageReference Include="SSH.NET" Version="2026.0.1" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>

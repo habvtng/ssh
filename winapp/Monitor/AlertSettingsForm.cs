@@ -56,7 +56,7 @@ namespace TreSSH.Monitor
             ClientSize = new Size(420, y + 44);
 
             _enabled.CheckedChanged += (a, b) => SyncEnabled();
-            Load(s);
+            ApplySettings(s);
         }
 
         void Row(CheckBox box, NumericUpDown num, string suffix, ref int y)
@@ -73,7 +73,7 @@ namespace TreSSH.Monitor
             foreach (Control c in Controls) if (c != _enabled && !(c is Button)) c.Enabled = on;
         }
 
-        void Load(AlertSettings s)
+        void ApplySettings(AlertSettings s)
         {
             _enabled.Checked = s.Enabled;
             _cpuOn.Checked = s.CpuOn; _ramOn.Checked = s.RamOn; _diskOn.Checked = s.DiskOn; _offOn.Checked = s.OfflineOn;

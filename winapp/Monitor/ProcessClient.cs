@@ -68,7 +68,8 @@ namespace TreSSH.Monitor
                     {
                         cmd.CommandTimeout = TimeSpan.FromSeconds(15);
                         var output = cmd.Execute();
-                        return ProcessKiller.Classify(cmd.ExitStatus, output + cmd.Error);
+                        // SSH.NET 2026: ExitStatus là int? (null = server không gửi mã thoát). Coi là -1 (lỗi), tuyệt đối không coi là 0 (thành công).
+                        return ProcessKiller.Classify(cmd.ExitStatus ?? -1, output + cmd.Error);
                     }
                 }
                 catch (Exception ex)
