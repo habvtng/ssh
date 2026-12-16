@@ -103,8 +103,7 @@ struct WideRootView: View {
     @State private var hostId: UUID?
     @State private var openedTerminals: [UUID] = []
     @State private var metricsOpened = false
-    @State private var editingHost: Host?
-    @State private var showHostSheet = false
+    @State private var hostSheet: HostSheetItem?
     @State private var deleting: Host?
 
     private var selectedHost: Host? { model.host(id: hostId) }
@@ -142,7 +141,7 @@ struct WideRootView: View {
         .onChange(of: model.hosts.map(\.id)) { _, _ in restoreHost(); track() }
         .onChange(of: selection) { _, _ in track() }
         .onChange(of: hostId) { _, new in if let new { savedHost = new.uuidString }; track() }
-        .sheet(isPresented: $showHostSheet) { HostEditView(host: editingHost) }
+        .sheet(item: $hostSheet) { HostEditView(host: $0.host) }
         .confirmationDialog(deleting.map { "Xóa server \"\(name($0))\"?" } ?? "", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { h in
             Button("Xóa", role: .destructive) { model.delete(host: h); deleting = nil }
             Button("Hủy", role: .cancel) { deleting = nil }
@@ -181,7 +180,7 @@ struct WideRootView: View {
                     .buttonStyle(.plain)
                     .listRowBackground(hostId == h.id ? Color.accentColor.opacity(0.22) : Color.clear)
                     .contextMenu {
-                        Button { editingHost = h; showHostSheet = true } label: { Label("Sửa", systemImage: "pencil") }
+                        Button { hostSheet = HostSheetItem(host: h) } label: { Label("Sửa", systemImage: "pencil") }
                         Button(role: .destructive) { deleting = h } label: { Label("Xóa…", systemImage: "trash") }
                     }
                 }
@@ -194,7 +193,7 @@ struct WideRootView: View {
             }
             Divider()
             HStack {
-                Button { editingHost = nil; showHostSheet = true } label: { Label("Thêm server", systemImage: "plus") }
+                Button { hostSheet = HostSheetItem(host: nil) } label: { Label("Thêm server", systemImage: "plus") }
                     .buttonStyle(.borderless)
                 Spacer()
             }
@@ -275,8 +274,7 @@ struct HostPickerList: View {
     @Environment(AppModel.self) private var model
     let action: HostAction
     let title: String
-    @State private var editingHost: Host?
-    @State private var showHostSheet = false
+    @State private var hostSheet: HostSheetItem?
 
     var body: some View {
         NavigationStack {
@@ -291,7 +289,7 @@ struct HostPickerList: View {
                             }
                         }
                         .contextMenu {
-                            Button("Sửa") { editingHost = host; showHostSheet = true }
+                            Button("Sửa") { hostSheet = HostSheetItem(host: host) }
                             Button("Xóa", role: .destructive) { model.delete(host: host) }
                         }
                     }
@@ -307,7 +305,7 @@ struct HostPickerList: View {
                 ToolbarItem { NavigationLink { KeysView() } label: { Image(systemName: "key") } }
                 ToolbarItem { NavigationLink { ServerListView() } label: { Image(systemName: "server.rack") } }
             }
-            .sheet(isPresented: $showHostSheet) { HostEditView(host: editingHost) }
+            .sheet(item: $hostSheet) { HostEditView(host: $0.host) }
         }
     }
 

@@ -29,8 +29,7 @@ struct HostMetric {
 struct MetricsListView: View {
     @Environment(AppModel.self) private var model
     @State private var data: [UUID: HostMetric] = [:]
-    @State private var editingHost: Host?
-    @State private var showHostSheet = false
+    @State private var hostSheet: HostSheetItem?
     @State private var history: [UUID: MetricHistory] = [:]
     @State private var engine = AlertEngine()
     @State private var alertTexts: [UUID: [String]] = [:]
@@ -55,7 +54,7 @@ struct MetricsListView: View {
                             ForEach(model.hosts) { host in
                                 MetricCardView(host: host, m: data[host.id] ?? HostMetric(), history: history[host.id] ?? MetricHistory(), alerts: alertTexts[host.id] ?? [])
                                     .contextMenu {
-                                        Button { editingHost = host; showHostSheet = true } label: {
+                                        Button { hostSheet = HostSheetItem(host: host) } label: {
                                             Label("Sửa thông tin", systemImage: "pencil")
                                         }
                                         Button(role: .destructive) { model.delete(host: host) } label: {
@@ -82,7 +81,7 @@ struct MetricsListView: View {
                     #endif
                 }
             }
-            .sheet(isPresented: $showHostSheet) { HostEditView(host: editingHost) }
+            .sheet(item: $hostSheet) { HostEditView(host: $0.host) }
             .sheet(isPresented: $showAlertSettings) { AlertSettingsView(settings: $settings) }
             .onChange(of: settings) { _, new in new.save(); engine.settings = new }
             .safeAreaInset(edge: .bottom) {

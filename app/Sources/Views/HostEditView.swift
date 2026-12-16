@@ -1,6 +1,13 @@
 // Form thêm/sửa host. Credential ghi vào Keychain qua AppModel.
 import SwiftUI
 
+/// Mục để mở form host qua `.sheet(item:)`: host = nil → tạo mới, có giá trị → sửa host đó.
+/// Dùng item (thay vì cặp isPresented + biến riêng) để form luôn nhận ĐÚNG host vừa bấm — không dựa vào thứ tự cập nhật state.
+struct HostSheetItem: Identifiable {
+    let host: Host?
+    var id: String { host?.id.uuidString ?? "new" }
+}
+
 struct HostEditView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss

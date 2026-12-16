@@ -3,15 +3,14 @@ import SwiftUI
 
 struct ServerListView: View {
     @Environment(AppModel.self) private var model
-    @State private var editingHost: Host?
-    @State private var showHostSheet = false
+    @State private var hostSheet: HostSheetItem?
 
     var body: some View {
         List {
             Section("Máy chủ") {
                 ForEach(model.hosts) { host in
                     Button {
-                        editingHost = host; showHostSheet = true
+                        hostSheet = HostSheetItem(host: host)
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -28,11 +27,11 @@ struct ServerListView: View {
                     .tint(.primary)
                     .swipeActions(edge: .trailing) {
                         Button("Xóa", role: .destructive) { model.delete(host: host) }
-                        Button("Sửa") { editingHost = host; showHostSheet = true }
+                        Button("Sửa") { hostSheet = HostSheetItem(host: host) }
                             .tint(.blue)
                     }
                     .contextMenu {
-                        Button { editingHost = host; showHostSheet = true } label: {
+                        Button { hostSheet = HostSheetItem(host: host) } label: {
                             Label("Sửa", systemImage: "pencil")
                         }
                         Button(role: .destructive) { model.delete(host: host) } label: {
@@ -52,11 +51,11 @@ struct ServerListView: View {
         #endif
         .toolbar {
             ToolbarItem {
-                Button { editingHost = nil; showHostSheet = true } label: {
+                Button { hostSheet = HostSheetItem(host: nil) } label: {
                     Image(systemName: "plus")
                 }
             }
         }
-        .sheet(isPresented: $showHostSheet) { HostEditView(host: editingHost) }
+        .sheet(item: $hostSheet) { HostEditView(host: $0.host) }
     }
 }
