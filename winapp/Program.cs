@@ -674,6 +674,7 @@ namespace TreSSH
                         Expect(tabs.TabCount == 1, "terminal: Đóng các phiên khác (phiên khác đã lỗi → đóng luôn, không hỏi) → còn 1 (" + tabs.TabCount + ")");
                         asked.Clear();
                         mf.RequestCloseForTest(tabs.TabPages[0]);
+                        for (int k = 0; k < 5; k++) Application.DoEvents();      // dòng hướng dẫn cập nhật qua BeginInvoke sau khi gỡ tab
                         Expect(asked.Count == 1 && tabs.TabCount == 0 && mf.HintVisible(Section.Terminal), "terminal: đồng ý đóng → phiên đóng, mục Terminal hiện lại hướng dẫn");
                         // Phiên đã thoát/lỗi đóng thẳng, không hỏi
                         mf.OpenTerminalForTest(th);
