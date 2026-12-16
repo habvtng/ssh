@@ -194,7 +194,7 @@ namespace TreSSH
             if (tp != null) tp.UseVisualStyleBackColor = !IsDark;
 
             var lv = c as ListView;
-            if (lv != null)
+            if (lv != null && !lv.VirtualMode)      // danh sách ảo (Log) dựng item mới mỗi lần vẽ → tự theo màu hiện tại, và cũng cấm duyệt Items
             {
                 foreach (ListViewItem it in lv.Items)
                 {
