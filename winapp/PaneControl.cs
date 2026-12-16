@@ -40,7 +40,7 @@ namespace TreSSH
         {
             Dock = DockStyle.Fill;
 
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 30, WrapContents = false, Padding = new Padding(2) };
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Padding = new Padding(2) };   // tự xuống dòng khi khung hẹp, không cắt nút
             _cbo.DropDownStyle = ComboBoxStyle.DropDownList;
             _cbo.Width = 180;
             _cbo.SelectedIndexChanged += async (s, e) => await OnSourceChanged();

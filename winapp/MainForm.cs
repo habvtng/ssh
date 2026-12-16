@@ -245,7 +245,8 @@ namespace TreSSH
             if (_outer != null)
             {
                 _outer.Panel1Collapsed = !v.NeedsServer;
-                if (v.NeedsServer) FixSplitters();
+                v.Root.PerformLayout();            // mục vừa hiện: phải bố trí xong rồi mới chia đôi khung File
+                FixSplitters();
             }
             if (v.OpenText != null) _btnOpen.Text = v.OpenText;
             if (sec == Section.Terminal) FocusSelectedTerminal();
