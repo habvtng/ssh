@@ -50,6 +50,10 @@ namespace TreSSH
                     using (var bmp = new System.Drawing.Bitmap(640, 320))
                     {
                         v.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 640, 320));
+                        // Màu nền mong đợi lấy thẳng từ bảng màu (SGR 44 = Palette[4]) rồi so từng pixel,
+                        // thay vì ngưỡng cứng — để kiểm đúng "ô nền được tô đúng màu".
+                        int bgRgb = Term.TerminalScreen.Palette[4];
+                        int bgR = (bgRgb >> 16) & 0xFF, bgG = (bgRgb >> 8) & 0xFF, bgB = bgRgb & 0xFF;
                         int red = 0, light = 0, blue = 0;
                         for (int y = 0; y < bmp.Height; y++)
                             for (int x = 0; x < bmp.Width; x++)
@@ -57,11 +61,12 @@ namespace TreSSH
                                 var c = bmp.GetPixel(x, y);
                                 if (c.R > 150 && c.G < 90 && c.B < 90) red++;
                                 if (c.R > 150 && c.G > 150 && c.B > 150) light++;
-                                if (c.B > 140 && c.R < 90 && c.G < 120) blue++;
+                                if (Math.Abs(c.R - bgR) < 12 && Math.Abs(c.G - bgG) < 12 && Math.Abs(c.B - bgB) < 12) blue++;
                             }
                         Expect(light > 20, "vẽ chữ sáng ra bitmap (" + light + " px)");
                         Expect(red > 10, "chữ ANSI đỏ được tô đỏ (" + red + " px)");
-                        Expect(blue > 50, "nền ANSI xanh được tô (" + blue + " px)");
+                        // 10 ô ký tự x (~8x16 px) ≈ 1.300 px nền; đòi ≥ 500 để chắc là cả khối nền chứ không phải viền chữ.
+                        Expect(blue >= 500, "nền ANSI xanh được tô đúng màu (" + blue + " px)");
                     }
 
                     Expect(v.KeySeq(System.Windows.Forms.Keys.Up, false, false, false) == "\u001b[A", "phím Up = ESC [ A");
