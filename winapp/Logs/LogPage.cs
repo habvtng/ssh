@@ -48,6 +48,8 @@ namespace TreSSH.Logs
         const int MaxPerTick = 6000;
 
         LogSession _session;
+        Func<int, string> _commandFor;      // khác null = theo dõi MỘT LỆNH (docker logs -f) thay vì file
+        string _title;
         LogState _state = LogState.Idle;
         string _stateMsg = "";
         string _filterError;
@@ -76,6 +78,20 @@ namespace TreSSH.Logs
         internal string StatusText { get { return _status.Text; } }
         internal int ViewCount { get { return _buf.ViewCount; } }
         internal int TotalCount { get { return _buf.TotalCount; } }
+
+        /// Theo dõi một lệnh chạy liên tục (vd `docker logs -f`) thay vì file: ô đường dẫn chỉ hiện tiêu đề và bị khóa.
+        /// commandFor(n) phải trả lệnh đã bọc bằng LogCommand.WrapFollow (chống tiến trình mồ côi).
+        public LogPage(string serverName, string hostId, ConnectionInfo ci, string title, Func<int, string> commandFor)
+            : this(serverName, hostId, ci)
+        {
+            _commandFor = commandFor; _title = title;
+            _path.Items.Clear();
+            _path.Text = title;
+            _path.Enabled = false;
+        }
+
+        /// Bắt đầu theo dõi ngay (dùng khi mở từ tab Docker — không có gì để nhập).
+        public void StartNow() { if (_session == null) StartSession(); }
 
         static readonly int[] InitialChoices = { 0, 50, 200, 1000, 5000 };
 
@@ -127,7 +143,7 @@ namespace TreSSH.Logs
             _path.Items.AddRange(items.Cast<object>().ToArray());
             _path.Text = items.Count > 0 ? items[0] : "/var/log/syslog";
 
-            _lv.Columns.Add("Dòng", 2000);
+            _lv.Columns.Add("Dòng", 100);      // chiều rộng thật do FitColumn() đặt theo dòng dài nhất — đặt lớn sẵn sẽ hiện thanh cuộn ngang thừa khi danh sách rỗng
             _lv.RetrieveVirtualItem += (s, e) => e.Item = ItemFor(e.ItemIndex);
             _lv.KeyDown += Lv_KeyDown;
             _lv.MouseWheel += (s, e) => { if (e.Delta > 0) _follow.Checked = false; };     // lăn lên để đọc → thôi tự cuộn
@@ -154,6 +170,7 @@ namespace TreSSH.Logs
             Controls.Add(row1);
             _tick.Start();
             UpdateStatus();
+            FitColumn();
         }
 
         // ---------- Hiển thị dòng ----------
@@ -240,10 +257,10 @@ namespace TreSSH.Logs
 
         void StartSession()
         {
-            var path = (_path.Text ?? "").Trim();
+            var path = _commandFor != null ? _title : (_path.Text ?? "").Trim();
             int n = InitialChoices[Math.Max(0, _initial.SelectedIndex)];
             LogSession s;
-            try { s = new LogSession(_ci, path, n, _auto.Checked); }
+            try { s = _commandFor != null ? new LogSession(_ci, _commandFor, n, _auto.Checked) : new LogSession(_ci, path, n, _auto.Checked); }
             catch (ArgumentException ex) { MessageBox.Show(ex.Message, "Không theo dõi được", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
 
             _runningPath = path;
@@ -271,7 +288,8 @@ namespace TreSSH.Logs
         void ResetControls()
         {
             _btnStart.Text = "Bắt đầu";
-            _path.Enabled = _initial.Enabled = _auto.Enabled = true;
+            _path.Enabled = _commandFor == null;         // chế độ lệnh: ô tiêu đề luôn bị khóa
+            _initial.Enabled = _auto.Enabled = true;
         }
 
         void OnState(LogSession from, LogState st, string msg)
@@ -285,7 +303,7 @@ namespace TreSSH.Logs
                     _state = st; _stateMsg = msg;
                     if (st == LogState.Running)
                     {
-                        LogPathStore.Add(_hostId, _runningPath);
+                        if (_commandFor == null) LogPathStore.Add(_hostId, _runningPath);
                         if (_hadReconnect)
                             _buf.AddSystem("— đã nối lại lúc " + DateTime.Now.ToString("HH:mm:ss") + " — các dòng ghi trong lúc mất kết nối bị thiếu —");
                     }

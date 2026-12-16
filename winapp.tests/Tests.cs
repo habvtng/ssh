@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using TreSSH.Docker;
 using TreSSH.Logs;
 using TreSSH.Monitor;
 using TreSSH.Term;
@@ -41,6 +42,13 @@ namespace TreSSH.Tests
         static int Main(string[] args)
         {
             if (args.Length >= 6 && args[0] == "--integration") return Integration.Run(args);
+            // Chỉ chạy phần quản lý Docker, trên daemon của CHÍNH MÁY NÀY (cần docker CLI + daemon): --docker-local
+            if (args.Length == 1 && args[0] == "--docker-local")
+            {
+                int bad = Integration.RunDockerLocal();
+                Console.WriteLine(bad == 0 ? "\nDOCKER: TẤT CẢ ĐẠT" : "\nDOCKER: " + bad + " HỎNG");
+                return bad == 0 ? 0 : 1;
+            }
             // Chỉ chạy phần theo dõi log (dùng để thử trên máy có GNU tail: Debian/Ubuntu): --integration-log <host> <port> <user> <pass>
             if (args.Length >= 5 && args[0] == "--integration-log")
             {
@@ -74,6 +82,7 @@ namespace TreSSH.Tests
             History();
             ScpGuard();
             LogCoreTests();
+            DockerCoreTests();
 
             Console.WriteLine(_fail == 0 ? "\nTẤT CẢ ĐỀU ĐẠT" : "\nCÓ " + _fail + " TEST HỎNG");
             return _fail == 0 ? 0 : 1;
@@ -504,6 +513,7 @@ namespace TreSSH.Tests
             Check(throws(() => ProcessKiller.BuildCommand(100, "4\" ] || reboot; [ \"", ProcessKiller.Term)), "từ chối startTicks chứa dấu nháy (thoát chuỗi)");
             Check(throws(() => ProcessKiller.BuildCommand(100, "$(reboot)", ProcessKiller.Term)), "từ chối startTicks dạng $(...)");
             Check(throws(() => ProcessKiller.BuildCommand(100, "", ProcessKiller.Term)), "từ chối startTicks rỗng");
+            Check(throws(() => ProcessKiller.BuildCommand(100, "4\n", ProcessKiller.Term)), "từ chối startTicks có ký tự xuống dòng cuối (regex `$` của .NET khớp trước \\n — phải dùng \\z)");
             Check(throws(() => ProcessKiller.BuildCommand(100, null, ProcessKiller.Term)), "từ chối startTicks null");
             Check(throws(() => ProcessKiller.BuildCommand(100, new string('9', 40), ProcessKiller.Term)), "từ chối startTicks quá dài");
 
@@ -837,6 +847,159 @@ namespace TreSSH.Tests
             }
             finally { try { File.Delete(path); } catch { } }
             Check(LogPathStore.Presets.Length > 5 && LogPathStore.Presets.All(p => p.StartsWith("/")), "có danh sách gợi ý file log phổ biến");
+        }
+
+        // ---- Quản lý Docker: lõi ----
+        static readonly string H1 = new string('a', 64), H2 = "0123456789ab" + new string('c', 52), H3 = new string('f', 64);
+
+        static void DockerCoreTests()
+        {
+            Console.WriteLine("Kiểm thử lõi quản lý Docker");
+
+            var sample = "@@VER\n27.3.1\n@@C\n" +
+              "{\"Command\":\"\\\"nginx -g 'daemon off;'\\\"\",\"CreatedAt\":\"2026-01-01 10:00:00 +0700 +07\",\"ID\":\"" + H1 + "\",\"Image\":\"nginx:1.27\",\"Labels\":\"com.docker.compose.project=shop,com.docker.compose.service=web\",\"Names\":\"shop-web-1\",\"Ports\":\"0.0.0.0:8080->80/tcp, :::8080->80/tcp\",\"State\":\"running\",\"Status\":\"Up 2 hours (healthy)\"}\n" +
+              "{\"CreatedAt\":\"2026-01-01 09:00:00 +0700 +07\",\"ID\":\"" + H2 + "\",\"Image\":\"postgres:16\",\"Labels\":\"\",\"Names\":\"db,alias2\",\"Ports\":\"127.0.0.1:5432->5432/tcp\",\"State\":\"exited\",\"Status\":\"Exited (0) 3 minutes ago\"}\n" +
+              "WARNING: bất kỳ dòng cảnh báo nào lẫn vào đầu ra\n" +
+              "{ json hỏng chưa đóng\n" +
+              "{\"ID\":\"" + H3 + "\",\"Image\":\"redis:7\",\"Names\":\"cache-ünïcode\",\"Status\":\"Up 5 minutes (unhealthy)\",\"Ports\":\"6379/tcp\",\"Labels\":\"a=b\"}\n" +
+              "@@I\n" +
+              "{\"ID\":\"sha256:" + H1 + "\",\"Repository\":\"nginx\",\"Tag\":\"1.27\",\"Size\":\"192MB\",\"CreatedSince\":\"3 weeks ago\"}\n" +
+              "{\"ID\":\"sha256:" + H2 + "\",\"Repository\":\"<none>\",\"Tag\":\"<none>\",\"Size\":\"5MB\",\"CreatedSince\":\"2 days ago\"}\n" +
+              "@@V\n{\"Driver\":\"local\",\"Name\":\"shop_db-data\",\"Scope\":\"local\",\"Mountpoint\":\"/var/lib/docker/volumes/shop_db-data/_data\"}\n" +
+              "@@N\n{\"ID\":\"" + H1 + "\",\"Name\":\"bridge\",\"Driver\":\"bridge\",\"Scope\":\"local\"}\n{\"ID\":\"" + H2 + "\",\"Name\":\"shop_default\",\"Driver\":\"bridge\",\"Scope\":\"local\"}\n" +
+              "@@S\n{\"ID\":\"" + H1 + "\",\"Name\":\"shop-web-1\",\"CPUPerc\":\"12.50%\",\"MemUsage\":\"45.2MiB / 7.67GiB\",\"MemPerc\":\"0.58%\"}\n{\"ID\":\"" + new string('9', 64) + "\",\"Name\":\"khong-co\",\"CPUPerc\":\"1%\"}\n";
+
+            var oc = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = new CultureInfo("vi-VN");      // dấu phẩy thập phân: "12.50%" không được đọc sai
+            DockerSnapshot sn;
+            try { sn = DockerParser.Parse(sample); } finally { CultureInfo.CurrentCulture = oc; }
+            Check(sn.Ok && sn.ServerVersion == "27.3.1", "phân tích đầu ra hợp lệ, đọc được phiên bản daemon", sn.Error);
+            Eq(3, sn.Containers.Count, "3 container (bỏ dòng cảnh báo + JSON hỏng, không mất cả danh sách)");
+            var web = sn.Containers[0];
+            Check(web.Id == H1 && web.Name == "shop-web-1" && web.Image == "nginx:1.27" && web.State == "running" && web.IsRunning, "container: id/tên/image/trạng thái");
+            Eq("shop", web.Project, "nhận ra compose project từ nhãn");
+            Eq("8080→80/tcp", web.Ports, "cổng IPv4/IPv6 trùng được gộp");
+            Eq(H1.Substring(0, 12), web.ShortId, "ID rút gọn 12 ký tự");
+            Check(!web.Unhealthy, "(healthy) không bị coi là unhealthy");
+            Eq("2026-01-01 10:00:00", web.Created, "thời gian tạo cắt gọn");
+            Eq("db", sn.Containers[1].Name, "nhiều tên 'a,b' → lấy tên đầu");
+            Eq("", sn.Containers[1].Project, "không có nhãn compose → không có project");
+            Eq("exited", sn.Containers[1].State, "trạng thái exited");
+            Eq("127.0.0.1:5432→5432/tcp", sn.Containers[1].Ports, "giữ IP khi không phải wildcard");
+            Eq("running", sn.Containers[2].State, "docker cũ không có trường State → suy ra running từ Status 'Up …'");
+            Check(sn.Containers[2].Unhealthy, "(unhealthy) được nhận ra");
+            Eq("cache-ünïcode", sn.Containers[2].Name, "tên có ký tự Unicode giữ nguyên");
+            Eq("6379/tcp", sn.Containers[2].Ports, "cổng chỉ expose (không map) giữ nguyên");
+
+            Check(web.HasStats && Math.Abs(web.Cpu - 12.5) < 1e-9 && web.MemUsage.StartsWith("45.2MiB") && Math.Abs(web.MemPct - 0.58) < 1e-9, "ghép thống kê CPU/RAM đúng container, đọc đúng dưới culture vi-VN", web.Cpu.ToString());
+            Check(!sn.Containers[1].HasStats, "container không có dòng stats → HasStats = false");
+            Eq(2, sn.Images.Count, "2 image");
+            Check(sn.Images[0].Ref == "nginx:1.27" && !sn.Images[0].Dangling && sn.Images[0].ShortId == H1.Substring(0, 12), "image có tag: Ref = repo:tag, ID rút gọn bỏ 'sha256:'");
+            Check(sn.Images[1].Dangling && sn.Images[1].Ref == "sha256:" + H2, "image không tên (<none>): Ref = ID đầy đủ");
+            Check(sn.Volumes.Count == 1 && sn.Volumes[0].Name == "shop_db-data", "volume");
+            Check(sn.Networks.Count == 2 && sn.Networks[0].IsBuiltin && !sn.Networks[1].IsBuiltin, "network: bridge là có sẵn, shop_default thì không");
+            Check(DockerParser.Parse(sample.Replace("\n", "\r\n")).Containers.Count == 3, "đầu ra CRLF vẫn đọc được");
+
+            // Lỗi ở đầu: phân loại để báo được việc người dùng LÀM ĐƯỢC
+            Func<string, DockerSnapshot> err = m => DockerParser.Parse("@@ERR\n" + m + "\n");
+            Check(err("permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: Get http://...").ErrorKind == DockerErrorKind.NoPermission, "thiếu quyền socket → NoPermission");
+            Check(err("Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?").ErrorKind == DockerErrorKind.DaemonDown, "daemon tắt → DaemonDown");
+            Check(err("failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory").ErrorKind == DockerErrorKind.DaemonDown, "Docker bản MỚI (>= 28): 'failed to connect to the docker API' → DaemonDown");
+            Check(err("permission denied while trying to connect to the docker API at unix:///var/run/docker.sock").ErrorKind == DockerErrorKind.NoPermission, "Docker bản mới: 'permission denied … docker API' → NoPermission");
+            Check(err("sh: 1: docker: not found").ErrorKind == DockerErrorKind.NotInstalled, "chưa cài docker → NotInstalled");
+            Check(err("sudo: a password is required").ErrorKind == DockerErrorKind.SudoPassword, "sudo cần mật khẩu → SudoPassword");
+            Check(DockerParser.Parse("").ErrorKind == DockerErrorKind.NotInstalled && !DockerParser.Parse("").Ok, "đầu ra rỗng → lỗi, không văng");
+            Check(DockerResult.Classify(1, "permission denied while trying to connect to the Docker daemon socket").Message.Contains("nhóm 'docker'"), "thông báo thiếu quyền hướng dẫn thêm user vào nhóm docker");
+
+            Check(DockerResult.Classify(0, "").Ok, "mã 0 → Ok");
+            Check(DockerResult.Classify(1, "Error response from daemon: No such container: abc").Kind == DockerErrorKind.NotFound, "No such container → NotFound");
+            Check(DockerResult.Classify(1, "Error response from daemon: conflict: unable to delete 1a2b (cannot be forced) - image is being used by running container 9f").Kind == DockerErrorKind.InUse, "image đang được container dùng → InUse (không phải Conflict chung)");
+            Check(DockerResult.Classify(1, "Error response from daemon: remove shop_db-data: volume is in use - [abc]").Kind == DockerErrorKind.InUse, "volume đang dùng → InUse");
+            Check(DockerResult.Classify(1, "Error response from daemon: You cannot remove a running container abc. Stop the container before attempting removal or force remove").Kind == DockerErrorKind.Other, "lỗi khác giữ nguyên nội dung");
+            Check(DockerResult.Classify(125, "").Message.Contains("125"), "lỗi không có nội dung → nêu mã thoát");
+
+            // Script
+            Check(DockerParser.Script(false, false).IndexOf('\r') < 0, "script không chứa CR");
+            Check(!DockerParser.Script(false, false).Contains("@@S") && DockerParser.Script(false, true).Contains("docker stats"), "stats chỉ có khi được yêu cầu (chậm)");
+            Check(DockerParser.Script(true, false).Contains("sudo -n docker ps") && !DockerParser.Script(false, false).Contains("sudo"), "sudo chỉ có khi bật, và luôn là `sudo -n` (không treo chờ mật khẩu)");
+            Check(DockerParser.Command(false, false).StartsWith("echo ") && DockerParser.Command(false, false).EndsWith("| base64 -d | sh"), "lệnh gửi đi dạng base64 | sh");
+
+            // ---- Kiểm tra định danh ----
+            Check(DockerCmd.IsContainerId(H1) && DockerCmd.IsContainerId("0123456789ab") && DockerCmd.IsContainerId(H2), "ID container hợp lệ: 12–64 hex thường");
+            foreach (var bad in new[] { "", null, "abc", "0123456789a", H1 + "0", "ABCDEF123456", "0123456789ab; rm -rf /", "$(id)abcdefabcd", "`id`1234567890", "0123456789ab\n", "name-not-hex", "0123456789ab 0123456789ab" })
+                if (DockerCmd.IsContainerId(bad)) { Check(false, "ID độc hại/sai định dạng bị CHẤP NHẬN", bad ?? "null"); break; }
+            Check(true, "ID độc hại/sai định dạng (rỗng, quá ngắn/dài, chữ hoa, ; $() ` xuống dòng, tên thường, nhiều ID) đều bị từ chối");
+            foreach (var good in new[] { "nginx", "nginx:1.27", "registry.local:5000/team/app:v1.2-rc1", "ghcr.io/org/app", "my_img:1", "ghcr.io/org/app@sha256:" + H1 })
+                if (!DockerCmd.IsImageRef(good)) { Check(false, "tham chiếu image hợp lệ bị TỪ CHỐI", good); break; }
+            Check(true, "tham chiếu image hợp lệ (có registry:port, tag, digest) được chấp nhận");
+            foreach (var bad in new[] { "", null, "nginx; reboot", "$(touch /tmp/x)", "a b", "`id`", "a'b", "a\"b", "-rf", "nginx|cat", "a&b", "nginx\n", "../etc/passwd:x", "a:b:c", "nginx:" })
+                if (DockerCmd.IsImageRef(bad)) { Check(false, "tham chiếu image độc hại bị CHẤP NHẬN", bad ?? "null"); break; }
+            Check(true, "tham chiếu image độc hại (; $() ` ' \" | & khoảng trắng, bắt đầu bằng '-', xuống dòng…) đều bị từ chối");
+            Check(!DockerCmd.IsVolumeName("shop\n") && !DockerCmd.IsImageId(H1 + "\n") && !DockerCmd.IsContainerId(H1 + "\n") && !DockerCmd.IsImageRef("nginx:1\n"), "KHÔNG bộ kiểm tra định danh nào để lọt ký tự xuống dòng cuối (lỗi `$` vs `\\z`)");
+            Check(DockerCmd.IsVolumeName("shop_db-data") && DockerCmd.IsVolumeName("a.b") && !DockerCmd.IsVolumeName("a b") && !DockerCmd.IsVolumeName("a;b") && !DockerCmd.IsVolumeName("-x") && !DockerCmd.IsVolumeName("$(x)") && !DockerCmd.IsVolumeName(""), "tên volume: chỉ ký tự an toàn");
+
+            // ---- Dựng lệnh ----
+            Func<Action, bool> thr = a => { try { a(); return false; } catch (ArgumentException) { return true; } };
+            Eq("docker start " + H1 + " 2>&1", DockerCmd.Start(new[] { H1 }, false), "lệnh start");
+            Eq("docker stop -t 10 " + H1 + " " + H2 + " 2>&1", DockerCmd.Stop(new[] { H1, H2 }, 10, false), "lệnh stop nhiều container");
+            Eq("sudo -n docker restart -t 5 " + H1 + " 2>&1", DockerCmd.Restart(new[] { H1 }, 5, true), "lệnh restart có sudo -n");
+            Eq("docker pause " + H1 + " 2>&1", DockerCmd.Pause(new[] { H1 }, false), "lệnh pause");
+            Eq("docker unpause " + H1 + " 2>&1", DockerCmd.Unpause(new[] { H1 }, false), "lệnh unpause");
+            Eq("docker rm " + H1 + " 2>&1", DockerCmd.Remove(new[] { H1 }, false, false, false), "rm thường (không -f: container đang chạy sẽ bị từ chối, an toàn)");
+            Eq("docker rm -f -v " + H1 + " 2>&1", DockerCmd.Remove(new[] { H1 }, true, true, false), "rm -f -v chỉ khi người dùng chọn rõ");
+            Check(thr(() => DockerCmd.Start(new[] { H1, "abc; reboot" }, false)), "một ID độc hại trong danh sách làm CẢ lệnh bị từ chối");
+            Check(thr(() => DockerCmd.Start(new string[0], false)) && thr(() => DockerCmd.Stop(null, 10, false)), "danh sách rỗng bị từ chối (docker start không đối số có hành vi khác)");
+            Check(thr(() => DockerCmd.Stop(new[] { H1 }, -1, false)) && thr(() => DockerCmd.Stop(new[] { H1 }, 99999, false)), "thời gian chờ ngoài [0, 3600] bị từ chối");
+            Check(DockerCmd.Inspect(H1, false) == "docker inspect " + H1 + " 2>&1" && thr(() => DockerCmd.Inspect("x; id", false)), "inspect: chỉ nhận ID hợp lệ");
+            Check(DockerCmd.RemoveImages(new[] { "nginx:1.27" }, false, false) == "docker rmi 'nginx:1.27' 2>&1", "rmi theo repo:tag (chỉ gỡ tag đó)");
+            Check(DockerCmd.RemoveImages(new[] { "sha256:" + H2 }, true, false).StartsWith("docker rmi -f "), "rmi -f theo ID");
+            Check(thr(() => DockerCmd.RemoveImages(new[] { "nginx; reboot" }, false, false)) && thr(() => DockerCmd.RemoveImages(new string[0], false, false)), "rmi: từ chối tham chiếu độc hại / danh sách rỗng");
+            Check(DockerCmd.Pull("ghcr.io/org/app:v1", false) == "docker pull 'ghcr.io/org/app:v1' 2>&1" && thr(() => DockerCmd.Pull("x$(id)", false)) && thr(() => DockerCmd.Pull("", false)), "pull: chỉ nhận tham chiếu hợp lệ");
+            Check(DockerCmd.RemoveVolumes(new[] { "shop_db-data" }, false) == "docker volume rm 'shop_db-data' 2>&1" && thr(() => DockerCmd.RemoveVolumes(new[] { "a b" }, false)), "xóa volume: chỉ nhận tên hợp lệ");
+            var lf = DockerCmd.LogsFollow(H1, 100, false);
+            Check(lf.StartsWith("sh -c '") && lf.Contains("docker logs --tail 100 -f " + H1 + " 2>&1 &") && lf.Contains("cat >/dev/null") && lf.Contains("kill $TP"), "docker logs -f được bọc chống tiến trình mồ côi (cùng cơ chế với tail -F)", lf);
+            Check(thr(() => DockerCmd.LogsFollow("x", 10, false)) && thr(() => DockerCmd.LogsFollow(H1, -1, false)), "logs: từ chối ID sai / số dòng âm");
+            Check(DockerCmd.ExecShellInput(H1, false).StartsWith("docker exec -it " + H1 + " sh -c") && thr(() => DockerCmd.ExecShellInput("rm -rf /", false)), "exec shell: chỉ nhận ID hợp lệ");
+
+            // Chạy lệnh THẬT qua sh với hàm `docker` giả: mỗi tham số phải tới nơi đúng nguyên văn (không bị tách/diễn giải lại)
+            if (RunSh("printf %s ok") == null) Console.WriteLine("  (bỏ qua ca chạy lệnh qua sh thật: máy không có `sh`)");
+            else
+            {
+                Func<string, string> viaSh = cmd => RunSh("docker() { for a in \"$@\"; do printf '[%s]' \"$a\"; done; }; " + cmd);
+                Eq("[stop][-t][10][" + H1 + "][" + H2 + "]", viaSh(DockerCmd.Stop(new[] { H1, H2 }, 10, false)), "qua sh thật: stop nhiều container → đúng từng tham số");
+                Eq("[rmi][nginx:1.27][ghcr.io/org/app:v2]", viaSh(DockerCmd.RemoveImages(new[] { "nginx:1.27", "ghcr.io/org/app:v2" }, false, false)), "qua sh thật: rmi nhiều image");
+                Eq("[volume][rm][shop_db-data]", viaSh(DockerCmd.RemoveVolumes(new[] { "shop_db-data" }, false)), "qua sh thật: volume rm");
+                Eq("[pull][registry.local:5000/a/b:c]", viaSh(DockerCmd.Pull("registry.local:5000/a/b:c", false)), "qua sh thật: pull");
+            }
+
+            // ---- Trạng thái nút theo lựa chọn ----
+            Func<string, DockerContainer> C = st => new DockerContainer { Id = H1, Name = "c-" + st, State = st };
+            var none = DockerActions.For(new List<DockerContainer>());
+            Check(!none.Start && !none.Stop && !none.Restart && !none.Remove && !none.Log && !none.Shell, "chưa chọn gì → mọi nút bị khóa");
+            var run1 = DockerActions.For(new List<DockerContainer> { C("running") });
+            Check(!run1.Start && run1.Stop && run1.Restart && run1.Pause && !run1.Unpause && run1.Remove && run1.Log && run1.Shell && run1.Inspect, "chọn 1 container đang chạy → Dừng/Khởi động lại/Tạm dừng/Log/Shell/Chi tiết/Xóa; không có Chạy");
+            var ex1 = DockerActions.For(new List<DockerContainer> { C("exited") });
+            Check(ex1.Start && !ex1.Stop && !ex1.Restart && !ex1.Pause && ex1.Remove && ex1.Log && !ex1.Shell, "chọn 1 container đã dừng → Chạy/Xóa/Log; KHÔNG có Shell (không vào được container đã dừng)");
+            var pa1 = DockerActions.For(new List<DockerContainer> { C("paused") });
+            Check(pa1.Unpause && !pa1.Pause && pa1.Stop && !pa1.Start && !pa1.Shell, "container tạm dừng → Bỏ tạm dừng/Dừng; không Shell");
+            var mix = DockerActions.For(new List<DockerContainer> { C("running"), C("exited") });
+            Check(mix.Start && mix.Stop && mix.Remove && !mix.Log && !mix.Shell && !mix.Inspect && !mix.Single, "chọn nhiều (chạy + dừng) → thao tác nhóm có; Log/Shell/Chi tiết bị khóa (cần đúng 1)");
+            Check(DockerActions.For(null).Start == false, "null → khóa hết, không văng");
+
+            // ---- Câu xác nhận ----
+            var ct = DockerConfirm.Text("Dừng 3 container?", "db-prod", new[] { "a", "b", "c" }, "Dừng đột ngột có thể mất dữ liệu chưa ghi.");
+            Check(ct.Contains("db-prod") && ct.Contains("• a") && ct.Contains("• c") && ct.Contains("mất dữ liệu"), "câu xác nhận nêu server + từng tên + cảnh báo");
+            var many = DockerConfirm.Text("Xóa?", "s", Enumerable.Range(1, 20).Select(n => "c" + n).ToList(), null);
+            Check(many.Contains("• c8") && !many.Contains("• c9") && many.Contains("và 12 mục khác"), "danh sách dài: liệt kê 8 tên rồi gộp 'và 12 mục khác'");
+
+            // ---- Gọn hóa cổng ----
+            Eq("", DockerParser.ShortPorts(""), "cổng rỗng");
+            Eq("80→80/tcp, 443→443/tcp", DockerParser.ShortPorts("0.0.0.0:80->80/tcp, :::80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp"), "gộp IPv4/IPv6 của nhiều cổng");
+            Eq("53→53/udp", DockerParser.ShortPorts("0.0.0.0:53->53/udp"), "cổng UDP");
+            Eq("running", DockerParser.NormalizeState("", "Up 3 hours"), "Status 'Up' → running");
+            Eq("paused", DockerParser.NormalizeState("", "Up 3 hours (Paused)"), "Status 'Up … (Paused)' → paused");
+            Eq("exited", DockerParser.NormalizeState("", "Exited (137) 2 minutes ago"), "Status 'Exited' → exited");
+            Eq("running", DockerParser.NormalizeState("RUNNING", ""), "State chữ hoa → chữ thường");
         }
 
         static string LineText(Cell[] line)

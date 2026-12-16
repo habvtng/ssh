@@ -8,6 +8,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using TreSSH.Docker;
 using TreSSH.Logs;
 using TreSSH.Monitor;
 using TreSSH.Term;
@@ -46,6 +47,7 @@ namespace TreSSH
                 new ToolStripMenuItem("Giám sát CPU / RAM", null, (s, e) => OpenMonitor()),
                 new ToolStripMenuItem("Tiến trình của server đã chọn", null, (s, e) => OpenProcessesForSelected()),
                 new ToolStripMenuItem("Theo dõi log file của server đã chọn", null, (s, e) => OpenLogForSelected()),
+                new ToolStripMenuItem("Quản lý Docker của server đã chọn", null, (s, e) => OpenDockerForSelected()),
                 new ToolStripMenuItem("Quản lý server…", null, (s, e) => ManageHosts()),
                 new ToolStripSeparator(),
                 new ToolStripMenuItem("Thoát", null, (s, e) => Close()) });
@@ -63,13 +65,15 @@ namespace TreSSH
             var btnMon = new Button { Text = "Giám sát", AutoSize = true };
             var btnProc = new Button { Text = "Tiến trình", AutoSize = true };
             var btnLog = new Button { Text = "Log file", AutoSize = true };
+            var btnDocker = new Button { Text = "Docker", AutoSize = true };
             var btnMgr = new Button { Text = "Quản lý…", AutoSize = true };
             btnOpen.Click += (s, e) => OpenTerminalForSelected();
             btnMon.Click += (s, e) => OpenMonitor();
             btnProc.Click += (s, e) => OpenProcessesForSelected();
             btnLog.Click += (s, e) => OpenLogForSelected();
+            btnDocker.Click += (s, e) => OpenDockerForSelected();
             btnMgr.Click += (s, e) => ManageHosts();
-            sideBtns.Controls.AddRange(new Control[] { btnOpen, btnMon, btnProc, btnLog, btnMgr });
+            sideBtns.Controls.AddRange(new Control[] { btnOpen, btnMon, btnProc, btnLog, btnDocker, btnMgr });
             _serverList.DoubleClick += (s, e) => OpenTerminalForSelected();
             _serverList.MouseDown += (s, e) =>
             {
@@ -82,6 +86,7 @@ namespace TreSSH
                 m.Items.Add("Mở terminal", null, (a, b) => OpenTerminalForSelected());
                 m.Items.Add("Xem tiến trình", null, (a, b) => OpenProcessesForSelected());
                 m.Items.Add("Theo dõi log file", null, (a, b) => OpenLogForSelected());
+                m.Items.Add("Quản lý Docker", null, (a, b) => OpenDockerForSelected());
                 m.Show(_serverList, e.Location);
             };
             _serverList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { OpenTerminalForSelected(); e.Handled = true; } };
@@ -217,6 +222,55 @@ namespace TreSSH
             OpenLogForSelected();
         }
 
+        // ---------- Docker ----------
+
+        void OpenDockerForSelected()
+        {
+            var h = _serverList.SelectedItem as HostInfo;
+            if (h == null)
+            {
+                _status.Text = _hosts.Count == 0 ? "Chưa có server — thêm ở Server → Quản lý server." : "Chọn một server ở thanh bên trước.";
+                return;
+            }
+            OpenDocker(h);
+        }
+
+        void OpenDocker(HostInfo h)
+        {
+            // Mỗi server một tab Docker (mở lại thì chuyển tới tab cũ, khỏi tạo thêm kết nối).
+            foreach (TabPage existing in _tabs.TabPages)
+                if (existing.Tag is DockerPage && ((DockerPage)existing.Tag).ServerId == h.Id) { _tabs.SelectedTab = existing; return; }
+
+            Renci.SshNet.ConnectionInfo ci;
+            try { ci = SshAuth.Build(h); }
+            catch (Exception ex) { MessageBox.Show("Không dựng được thông tin đăng nhập: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+
+            var page = new TabPage("🐳 Docker — " + h.Display) { Padding = new Padding(0) };
+            var view = new DockerPage(h.Display, new DockerClient(ci)) { ServerId = h.Id };
+            // "Xem log" → tab Log chạy `docker logs -f`; "Vào shell" → tab Terminal tự gõ `docker exec -it … sh`.
+            view.LogRequested += (c, sudo) => OpenDockerLog(h, c, sudo);
+            view.ShellRequested += (c, sudo) => OpenTerminal(h, DockerCmd.ExecShellInput(c.Id, sudo));
+            page.Tag = view;
+            page.Controls.Add(view);
+            _tabs.TabPages.Add(page);
+            _tabs.SelectedTab = page;
+            _status.Text = "Đã mở Docker của " + h.Display;
+        }
+
+        void OpenDockerLog(HostInfo h, DockerContainer c, bool sudo)
+        {
+            Renci.SshNet.ConnectionInfo ci;
+            try { ci = SshAuth.Build(h); }
+            catch (Exception ex) { MessageBox.Show("Không dựng được thông tin đăng nhập: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            var id = c.Id;
+            var page = new TabPage("📜 " + c.Name + " — " + h.Display) { Padding = new Padding(0) };
+            var view = new LogPage(h.Display, h.Id, ci, "docker logs " + c.Name, n => DockerCmd.LogsFollow(id, n, sudo));
+            page.Controls.Add(view);
+            _tabs.TabPages.Add(page);
+            _tabs.SelectedTab = page;
+            view.StartNow();
+        }
+
         // ---------- Theo dõi log file ----------
 
         void OpenLogForSelected()
@@ -298,10 +352,10 @@ namespace TreSSH
             OpenTerminal(h);
         }
 
-        void OpenTerminal(HostInfo h)
+        void OpenTerminal(HostInfo h, string startupInput = null)
         {
             var page = new TabPage("⌨ " + h.Display) { Padding = new Padding(0), Tag = h };
-            var term = new TerminalTab(h);
+            var term = new TerminalTab(h) { StartupInput = startupInput };
             // Server đặt tiêu đề (vd "root@web01: ~") → hiện trên tab, giữ tên server phía trước.
             term.TitleChanged += t => { if (!string.IsNullOrEmpty(t)) page.Text = "⌨ " + h.Display + " — " + Shorten(t, 28); };
             page.Controls.Add(term);

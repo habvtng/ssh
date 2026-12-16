@@ -20,6 +20,10 @@ namespace TreSSH.Term
 
         public TerminalView View { get { return _view; } }
 
+        /// Chữ tự gõ vào shell NGAY SAU lần kết nối đầu tiên thành công (kèm Enter) — vd `docker exec -it … sh` khi mở shell container.
+        /// Chỉ gửi một lần: kết nối lại (Enter sau khi mất kết nối) không chạy lại lệnh.
+        public string StartupInput { get; set; }
+
         public TerminalTab(HostInfo host)
         {
             _host = host;
@@ -57,6 +61,8 @@ namespace TreSSH.Term
                 if (_disposed) { sess.Dispose(); return; }
                 _sess = sess;
                 _view.Focus();
+                var startup = StartupInput; StartupInput = null;
+                if (!string.IsNullOrEmpty(startup)) sess.Send(System.Text.Encoding.UTF8.GetBytes(startup + "\r"));
             }
             catch (Exception ex)
             {

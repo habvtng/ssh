@@ -146,6 +146,41 @@ kill $TP'`: `cat` giữ stdin của kênh, kênh đóng thì `cat` nhận EOF v�
 `we ird'$(touch PWNED2)`x` — server không chạy lệnh nào. Yêu cầu server có `tail` hỗ trợ `-F` (GNU coreutils và busybox đều có; đã chạy trên
 GNU coreutils 9.1 và busybox).
 
+### Quản lý Docker
+
+Nút **Docker** ở thanh bên (hoặc chuột phải server → *Quản lý Docker*). Mỗi server một tab, bốn tab con: **Container · Image · Volume · Network**
+(tiêu đề hiện số lượng). Tự làm mới 5 giây — **chỉ khi tab đang hiển thị**, tab ở nền không gõ cửa server.
+
+**Container** — cột tên, trạng thái, image, CPU %, RAM (có thể tắt ô *CPU/RAM* vì `docker stats` chậm ~1–2s), cổng (đã gộp trùng IPv4/IPv6), compose
+project, thời điểm tạo, ID. Đã dừng → xám, tạm dừng → cam, `unhealthy`/`restarting`/`dead` → đỏ. Chọn nhiều dòng được:
+**Chạy · Dừng · Khởi động lại · Tạm dừng · Bỏ tạm dừng · Xóa…** áp dụng cho cả nhóm (bỏ qua container không phù hợp, vd *Dừng* bỏ qua cái đã dừng).
+Chọn đúng một container: **Log** (mở tab Log chạy `docker logs -f`, dùng chung bộ lọc/màu/tự nối lại), **Shell** (mở Terminal và tự gõ
+`docker exec -it … bash||sh`; khóa nếu container không chạy), **Chi tiết** (`docker inspect` định dạng JSON, nhấp đúp cũng được). Chuột phải: *Chọn cả project*,
+*Sao chép ID*.
+
+**Image** — Pull… (có kiểm tra tên), Xóa (xóa theo `repo:tag` chỉ **gỡ tag đó**, image gốc còn nếu còn tag khác). **Volume** — Xóa (cảnh báo mất dữ liệu).
+**Network** — chỉ xem (bridge/host/none là mạng có sẵn).
+
+**Các chốt an toàn** (đây là công cụ phá hoại được trên server thật):
+
+- **Định danh bị kiểm tra chặt trước khi vào lệnh shell**: ID container 12–64 hex thường, tên volume, tham chiếu image (`registry:port/repo:tag@sha256:…`). Sai định
+  dạng (có `; $() \` ' " |`, khoảng trắng, bắt đầu bằng `-`, xuống dòng…) → **từ chối ngay ở phía client**, không "thử quote cho qua".
+- **Dừng / Khởi động lại / Xóa đều hỏi xác nhận nêu TÊN từng mục** (tối đa 8 tên rồi "…và N mục khác"), nút mặc định là *Không*. Xóa container có hộp riêng:
+  **-f** (buộc xóa container đang chạy) và **-v** (xóa cả volume ẩn danh) là hai ô tick tách rời, **tắt mặc định**; không tick -f thì container đang chạy
+  không bị xóa. Xóa volume ghi rõ dữ liệu mất vĩnh viễn.
+- **Không có `prune` / xóa hàng loạt**: chỉ tác động lên đúng những mục đang chọn.
+- Lỗi được **dịch ra việc làm được**: thiếu quyền → "thêm user vào nhóm docker hoặc bật sudo"; daemon tắt → "systemctl start docker"; chưa cài docker; đang được dùng (image/volume).
+  Nhận cả thông báo của Docker ≥ 28 (`failed to connect to the docker API…`) lẫn bản cũ (`Cannot connect to the Docker daemon…`).
+- Ô **sudo** (mặc định tắt) chạy `sudo -n docker …`: `-n` = không hỏi mật khẩu, nên nếu cần mật khẩu thì báo lỗi rõ chứ không treo.
+
+**Đã kiểm chứng trên Docker thật** (Docker 29.10.2, chạy ngay các lệnh của tab Docker trên máy dev; chỉ đụng tới đối tượng có nhãn `tre.test=1`, dọn theo nhãn đó):
+42 ca — đọc đúng JSON thật (kể cả dữ liệu có sẵn: không bộ kiểm tra ID/tên nào loại nhầm container/image/volume thật), vòng đời
+chạy/dừng/khởi động lại/tạm dừng, `docker logs -f` **không để lại tiến trình mồ côi** khi đóng kênh, `rm` không `-f` từ chối container đang chạy, gỡ tag không làm mất image gốc,
+volume đang dùng → `InUse`, pull, vào shell, và phân loại lỗi bằng **thông báo thật của docker**. Việc này bắt được một lỗi: Docker mới đổi câu báo daemon tắt nên bộ phân loại cũ không nhận ra.
+
+**Chưa kiểm chứng:** chưa chạy `docker` qua một kết nối SSH tới server có Docker thật (lớp SSH dùng chung với các tab khác và đã được test; còn lệnh docker thì đã test trực tiếp). Chưa có: `docker compose up/down`,
+`prune`, theo dõi tiến độ khi pull (chỉ báo xong/lỗi), xem `docker events`. Rootless Docker / Podman chưa thử.
+
 ### Tab File (2 khung)
 
 1. **Server → Quản lý server**: thêm server (mật khẩu hoặc file private key + passphrase).
@@ -178,7 +213,7 @@ dotnet build -c Release        # → bin/Release/net462/TreSSH.exe
 ### Kiểm thử
 
 ```bash
-# 272 ca: parser terminal + số đo + cảnh báo (đồng hồ giả lập) + tiến trình/kill + lịch sử biểu đồ + cổng SCP an toàn + lõi theo dõi log (chạy được trên macOS/Linux, không cần server)
+# 359 ca: parser terminal + số đo + cảnh báo (đồng hồ giả lập) + tiến trình/kill + lịch sử biểu đồ + cổng SCP an toàn + lõi theo dõi log + lõi Docker (chạy được trên macOS/Linux, không cần server)
 dotnet run --project winapp.tests
 
 # 92 ca tích hợp với sshd THẬT: terminal (lệnh, màu, tiếng Việt, đổi cỡ cửa sổ, exit) + SFTP + copy 4 chiều + đo CPU/RAM/mạng/đĩa + cảnh báo + liệt kê/dừng tiến trình + SCP an toàn (gồm server độc hại giả) + theo dõi log
@@ -219,6 +254,11 @@ CI: [`.github/workflows/windows-csharp.yml`](../.github/workflows/windows-csharp
   `printf "%.0f"` vì `mawk 1.3.3` (Ubuntu 18.04) in số ≥ 2³¹ ra dạng khoa học. Đã chạy script trên busybox awk,
   mawk 1.3.3 và 1.3.4. Số đọc bằng `InvariantCulture` (Windows tiếng Việt dùng dấu phẩy thập phân). Script ghép bằng
   `"\n"` tường minh, không dùng chuỗi nguyên văn nhiều dòng (checkout CRLF trên Windows sẽ làm hỏng script).
+- **Docker** (`Docker/`): `DockerCore.cs` thuần logic (`DockerParser` đọc `--format '{{json .}}'` — JSON chứ không tách bằng `|` vì tên/cổng có thể chứa ký tự lạ;
+  `DockerCmd` kiểm tra định danh + dựng lệnh; `DockerResult.Classify`; `DockerActions` trạng thái nút theo lựa chọn; `DockerConfirm`) → `DockerClient.cs` (một `SshClient`
+  giữ lâu) → `DockerPage.cs` (bốn lưới dùng chung `Grid<T>`, giữ lựa chọn theo ID qua các lần làm mới). Regex định danh dùng `\z` chứ **không** `$`: `$` của .NET còn khớp
+  trước một ký tự xuống dòng cuối nên `"abc\n"` lọt qua (đã gặp ở Docker và ở bộ kiểm tra `startTicks` của nút dừng tiến trình — cả hai đã sửa, có test).
+  `docker logs -f` dùng lại `LogCommand.WrapFollow` (chống tiến trình mồ côi) và `LogSession` nhận một hàm dựng lệnh thay vì chỉ đường dẫn file.
 - **Log** (`Logs/`): `LogCore.cs` thuần logic (`LineSplitter` cắt byte → dòng chịu được UTF-8 bị cắt đôi giữa hai gói, ANSI bị cắt giữa chừng,
   dòng dài; `LogLevels`, `LogFilter`, `LogBuffer` bộ đệm vòng cắt dư 10% để không cắt ở mỗi dòng, `LogCommand`, `LogPathStore`) → `LogSession.cs`
   (kết nối + tự nối lại, đọc `SshCommand.OutputStream`; vòng đọc đúng dù `Read()` chặn chờ hay trả 0) → `LogPage.cs` (ListView `VirtualMode`,

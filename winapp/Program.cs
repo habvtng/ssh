@@ -133,7 +133,16 @@ namespace TreSSH
                     Save(lp, dir, "4-log.png");
                 }
 
-                // 5) Cửa sổ chính: hiển thị thật (ngoài màn hình) rồi chụp — DrawToBitmap của form CHƯA hiển thị cho ảnh trống.
+                // 5) Tab Docker
+                using (var dpv = new Docker.DockerPage("web-prod-01", null) { Width = 1150, Height = 440 })
+                {
+                    dpv.CreateControl();
+                    dpv.ApplySnapshot(DockerSample());
+                    dpv.ContainerList.Items[1].Selected = true;
+                    Save(dpv, dir, "5-docker.png");
+                }
+
+                // 6) Cửa sổ chính: hiển thị thật (ngoài màn hình) rồi chụp — DrawToBitmap của form CHƯA hiển thị cho ảnh trống.
                 // Ghi đè thư mục dữ liệu sang thư mục tạm để KHÔNG đụng vào hosts.json thật.
                 var tmpData = Path.Combine(Path.GetTempPath(), "tressh-preview-" + Guid.NewGuid().ToString("N").Substring(0, 8));
                 Directory.CreateDirectory(tmpData);
@@ -154,7 +163,7 @@ namespace TreSSH
                         mf.PreviewOpenLog();
                         Application.DoEvents();
                         mf.PerformLayout();
-                        Save(mf, dir, "5-cua-so-chinh.png");
+                        Save(mf, dir, "6-cua-so-chinh.png");
                     }
                 }
                 finally { HostStore.DirOverride = null; try { Directory.Delete(tmpData, true); } catch { } }
@@ -197,6 +206,26 @@ namespace TreSSH
             walk = parent => { foreach (Control c in parent.Controls) { if (c is T) l.Add((T)c); walk(c); } };
             walk(root);
             return l;
+        }
+
+        static Docker.DockerSnapshot DockerSample()
+        {
+            string H(char c) { return new string(c, 64); }
+            var sn = new Docker.DockerSnapshot { ServerVersion = "27.3.1" };
+            Func<string, string, string, string, string, string, string, Docker.DockerContainer> mk = (id, name, image, state, status, ports, proj) =>
+                new Docker.DockerContainer { Id = id, Name = name, Image = image, State = state, Status = status, Ports = ports, Project = proj, Created = "2026-01-01 10:00:00" };
+            var web = mk(H('a'), "shop-web-1", "nginx:1.27", "running", "Up 2 hours (healthy)", "8080→80/tcp", "shop"); web.HasStats = true; web.Cpu = 12.5; web.MemUsage = "45.2MiB / 7.67GiB"; web.MemPct = 0.58;
+            var db = mk(H('b'), "shop-db-1", "postgres:16", "exited", "Exited (0) 3 minutes ago", "5432/tcp", "shop");
+            var cache = mk(H('c'), "cache", "redis:7", "paused", "Up 5 minutes (Paused)", "6379/tcp", "");
+            var api = mk(H('d'), "api", "ghcr.io/org/api:v3", "running", "Up 10 minutes (unhealthy)", "9000→9000/tcp", ""); api.HasStats = true; api.Cpu = 91.2; api.MemUsage = "1.1GiB / 7.67GiB"; api.MemPct = 14.3;
+            var job = mk(H('e'), "nightly-job", "alpine:3.20", "restarting", "Restarting (1) 5 seconds ago", "", "");
+            sn.Containers.AddRange(new[] { web, db, cache, api, job });
+            sn.Images.Add(new Docker.DockerImage { Id = "sha256:" + H('a'), Repository = "nginx", Tag = "1.27", Size = "192MB", Created = "3 weeks ago" });
+            sn.Images.Add(new Docker.DockerImage { Id = "sha256:" + H('b'), Repository = "<none>", Tag = "<none>", Size = "5.3MB", Created = "2 days ago" });
+            sn.Volumes.Add(new Docker.DockerVolume { Name = "shop_db-data", Driver = "local", Scope = "local", Mountpoint = "/var/lib/docker/volumes/shop_db-data/_data" });
+            sn.Networks.Add(new Docker.DockerNetwork { Id = H('a'), Name = "bridge", Driver = "bridge", Scope = "local" });
+            sn.Networks.Add(new Docker.DockerNetwork { Id = H('b'), Name = "shop_default", Driver = "bridge", Scope = "local" });
+            return sn;
         }
 
         static int _selfFail;
@@ -396,6 +425,67 @@ namespace TreSSH
                     Expect(sel.Contains("boom 0") && sel.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries).Length == 2, "log · sao chép đúng 2 dòng đang chọn");
                 }
 
+                // ---- Tab Docker ----
+                using (var dp = new Docker.DockerPage("srv-test", null) { Width = 1100, Height = 600 })
+                {
+                    dp.CreateControl();
+                    dp.ApplySnapshot(DockerSample());
+                    dp.PerformLayout();
+                    var cl = dp.ContainerList;
+                    Expect(cl.Items.Count == 5, "docker · 5 container trong danh sách (" + cl.Items.Count + ")");
+                    Expect(dp.SubTabs.TabPages[0].Text == "Container (5)" && dp.SubTabs.TabPages[1].Text == "Image (2)" && dp.SubTabs.TabPages[2].Text == "Volume (1)" && dp.SubTabs.TabPages[3].Text == "Network (2)", "docker · tiêu đề các tab con hiện số lượng");
+                    Expect(dp.SummaryText == "Docker 27.3.1 · 2/5 container đang chạy", "docker · dòng tóm tắt: '" + dp.SummaryText + "'");
+                    Expect(((Docker.DockerContainer)cl.Items[0].Tag).Name == "api", "docker · mặc định sắp theo tên A→Z ('api' đứng đầu: " + ((Docker.DockerContainer)cl.Items[0].Tag).Name + ")");
+                    Func<string, System.Drawing.Color> fore = n => { foreach (System.Windows.Forms.ListViewItem it in cl.Items) if (((Docker.DockerContainer)it.Tag).Name == n) return it.ForeColor; return System.Drawing.Color.Empty; };
+                    Expect(fore("shop-db-1") == System.Drawing.Color.FromArgb(0x80, 0x80, 0x88), "docker · container đã dừng tô xám");
+                    Expect(fore("cache") == System.Drawing.Color.FromArgb(0xB0, 0x60, 0x00), "docker · container tạm dừng tô cam");
+                    Expect(fore("api") == System.Drawing.Color.FromArgb(0xB0, 0x20, 0x20) && fore("nightly-job") == System.Drawing.Color.FromArgb(0xB0, 0x20, 0x20), "docker · unhealthy và restarting tô đỏ");
+                    Expect(fore("shop-web-1") != fore("api") && fore("shop-web-1") != fore("cache") && fore("shop-web-1") != fore("shop-db-1"), "docker · container khỏe không bị tô màu cảnh báo");
+
+                    Func<string, System.Windows.Forms.ListViewItem> row = n => { foreach (System.Windows.Forms.ListViewItem it in cl.Items) if (((Docker.DockerContainer)it.Tag).Name == n) return it; return null; };
+                    Expect(!dp.StopButton.Enabled && !dp.StartButton.Enabled && !dp.RemoveButton.Enabled && !dp.LogButton.Enabled, "docker · chưa chọn gì → mọi nút thao tác bị khóa");
+                    row("shop-web-1").Selected = true;
+                    Expect(dp.StopButton.Enabled && !dp.StartButton.Enabled && dp.ShellButton.Enabled && dp.LogButton.Enabled && dp.RemoveButton.Enabled && dp.PauseButton.Enabled && !dp.UnpauseButton.Enabled, "docker · chọn container đang chạy → Dừng/Shell/Log/Tạm dừng/Xóa bật, Chạy khóa");
+                    row("shop-web-1").Selected = false; row("shop-db-1").Selected = true;
+                    Expect(dp.StartButton.Enabled && !dp.StopButton.Enabled && !dp.ShellButton.Enabled && dp.LogButton.Enabled, "docker · chọn container đã dừng → Chạy/Log bật; Shell KHÓA (không vào được container đã dừng)");
+                    row("shop-db-1").Selected = false; row("cache").Selected = true;
+                    Expect(dp.UnpauseButton.Enabled && !dp.PauseButton.Enabled && !dp.ShellButton.Enabled, "docker · chọn container tạm dừng → Bỏ tạm dừng bật, Shell khóa");
+                    row("cache").Selected = false; row("shop-web-1").Selected = true; row("shop-db-1").Selected = true;
+                    Expect(dp.StopButton.Enabled && dp.StartButton.Enabled && dp.RemoveButton.Enabled && !dp.LogButton.Enabled && !dp.ShellButton.Enabled, "docker · chọn nhiều → thao tác nhóm bật; Log/Shell khóa (cần đúng một container)");
+
+                    // Làm mới (đổi thứ tự/giá trị) giữ nguyên lựa chọn theo ID
+                    var s2 = DockerSample(); s2.Containers[0].Cpu = 1.0; s2.Containers.Reverse();
+                    dp.ApplySnapshot(s2);
+                    var kept = cl.SelectedItems.Cast<System.Windows.Forms.ListViewItem>().Select(i => ((Docker.DockerContainer)i.Tag).Name).OrderBy(x => x).ToList();
+                    Expect(string.Join(",", kept) == "shop-db-1,shop-web-1", "docker · làm mới giữ nguyên các container đang chọn (" + string.Join(",", kept) + ")");
+
+                    dp.FilterBox.Text = "shop";
+                    Expect(cl.Items.Count == 2 && dp.ImageList.Items.Count == 0, "docker · lọc 'shop' → 2 container (theo tên/project); lọc áp dụng cho cả image (" + cl.Items.Count + "/" + dp.ImageList.Items.Count + ")");
+                    dp.FilterBox.Text = "NGINX";
+                    Expect(cl.Items.Count == 1 && dp.ImageList.Items.Count == 1, "docker · lọc không phân biệt hoa thường theo image");
+                    dp.FilterBox.Text = "";
+                    Expect(cl.Items.Count == 5, "docker · xóa bộ lọc → đủ 5");
+
+                    // Lỗi: giữ danh sách cũ + banner có hướng dẫn việc LÀM ĐƯỢC
+                    dp.ApplySnapshot(new Docker.DockerSnapshot { Error = "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock", ErrorKind = Docker.DockerErrorKind.NoPermission });
+                    Expect(dp.Banner.Visible && dp.Banner.Text.Contains("nhóm 'docker'") && dp.Banner.Text.Contains("sudo") && cl.Items.Count == 5, "docker · lỗi thiếu quyền: banner hướng dẫn thêm vào nhóm docker/bật sudo, KHÔNG xóa danh sách cũ");
+                    dp.ApplySnapshot(new Docker.DockerSnapshot { Error = "Connection refused", Unreachable = true });
+                    Expect(dp.Banner.Visible && dp.Banner.Text.Contains("Mất kết nối SSH"), "docker · mất kết nối SSH: banner nêu rõ");
+                    dp.ApplySnapshot(DockerSample());
+                    Expect(!dp.Banner.Visible, "docker · làm mới thành công → banner biến mất");
+                }
+                foreach (var w in new[] { 800, 1100 })
+                    using (var dp2 = new Docker.DockerPage("srv-test", null) { Width = w, Height = 520 })
+                    {
+                        dp2.CreateControl(); dp2.ApplySnapshot(DockerSample()); dp2.PerformLayout();
+                        for (int ti = 0; ti < dp2.SubTabs.TabPages.Count; ti++)
+                        {
+                            dp2.SubTabs.SelectedIndex = ti; Application.DoEvents(); dp2.PerformLayout();
+                            var bad = FindClipped(dp2);
+                            Expect(bad.Count == 0, "không bị cắt · tab Docker (tab con " + dp2.SubTabs.TabPages[ti].Text + ") ở rộng " + w + "px" + (bad.Count > 0 ? ": " + string.Join(" | ", bad) : ""));
+                        }
+                    }
+
                 // ---- Bố cục: không có control nào bị cắt ----
                 // Tự kiểm tra bộ dò: nếu nó không bao giờ báo gì thì cả nhóm ca "không bị cắt" bên dưới đều vô nghĩa.
                 using (var probe = new Panel { Width = 100, Height = 50 })
@@ -437,9 +527,9 @@ namespace TreSSH
                             mf.Size = sz; Application.DoEvents(); mf.PerformLayout();
                             var bad = FindClipped(mf);
                             Expect(bad.Count == 0, "không bị cắt · cửa sổ chính " + sz.Width + "x" + sz.Height + (bad.Count > 0 ? ": " + string.Join(" | ", bad) : ""));
-                            var want = new[] { "Terminal", "Giám sát", "Tiến trình", "Log file", "Quản lý…" };
+                            var want = new[] { "Terminal", "Giám sát", "Tiến trình", "Log file", "Docker", "Quản lý…" };
                             var btns = FindAll<Button>(mf).Where(b => b.Visible && want.Contains(b.Text)).Select(b => b.Text).ToList();
-                            Expect(want.All(w2 => btns.Contains(w2)), "cửa sổ chính " + sz.Width + "x" + sz.Height + ": thấy đủ 5 nút ở thanh bên (" + string.Join(", ", btns) + ")");
+                            Expect(want.All(w2 => btns.Contains(w2)), "cửa sổ chính " + sz.Width + "x" + sz.Height + ": thấy đủ 6 nút ở thanh bên (" + string.Join(", ", btns) + ")");
                             var list = FindAll<ListBox>(mf).FirstOrDefault();
                             Expect(list != null && list.Width >= 165, "cửa sổ chính " + sz.Width + "x" + sz.Height + ": thanh bên rộng ≥ 165px (thực tế " + (list == null ? -1 : list.Width) + ")");
                         }

@@ -160,7 +160,8 @@ namespace TreSSH.Monitor
     {
         public const int Term = 15, Kill = 9;
 
-        static readonly Regex Digits = new Regex("^[0-9]{1,20}$");
+        // \z chứ không phải $: trong .NET `$` còn khớp trước một ký tự xuống dòng cuối, nên "123\n" lọt qua. Giá trị này nhúng vào lệnh shell.
+        static readonly Regex Digits = new Regex(@"^[0-9]{1,20}\z");
 
         /// Dựng lệnh dừng tiến trình. TỪ CHỐI đầu vào nguy hiểm: PID ≤ 1 (init), tín hiệu lạ, StartTicks không phải số
         /// (giá trị này nhúng thẳng vào lệnh shell nên PHẢI là toàn chữ số — chống chèn lệnh).

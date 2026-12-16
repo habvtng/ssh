@@ -27,6 +27,8 @@
     <Compile Include="../winapp/Monitor/MetricHistory.cs" />
     <Compile Include="../winapp/Logs/LogCore.cs" />
     <Compile Include="../winapp/Logs/LogSession.cs" />
+    <Compile Include="../winapp/Docker/DockerCore.cs" />
+    <Compile Include="../winapp/Docker/DockerClient.cs" />
     <Compile Include="../winapp/Scp/SafeScp.cs" />
     <Compile Include="../winapp/Monitor/ProcessClient.cs" />
     <Compile Include="../winapp/FileSources.cs" />

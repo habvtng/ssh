@@ -248,9 +248,16 @@ namespace TreSSH.Logs
             if (path.Length > 4096) throw new ArgumentException("Đường dẫn quá dài.");
             if (initialLines < 0 || initialLines > MaxInitial) throw new ArgumentException("Số dòng ban đầu phải từ 0 đến " + MaxInitial + ".");
 
+            // `--` chặn đường dẫn bắt đầu bằng '-' bị hiểu thành tùy chọn của tail
+            return WrapFollow("tail -n " + initialLines + " -F -- " + PathExpr(path.Trim()) + " 2>&1");
+        }
+
+        /// Bọc MỘT lệnh "theo dõi liên tục" (tail -F, docker logs -f…) sao cho kênh SSH đóng thì lệnh đó cũng bị kill — chống tiến trình mồ côi.
+        /// Lệnh phải tự an toàn (đã quote/kiểm tra); hàm này chỉ thêm phần chạy nền + cat giữ stdin + kill.
+        public static string WrapFollow(string followCommand)
+        {
             var script = string.Join("\n", new[] {
-                // `--` chặn đường dẫn bắt đầu bằng '-' bị hiểu thành tùy chọn của tail
-                "tail -n " + initialLines + " -F -- " + PathExpr(path.Trim()) + " 2>&1 &",
+                followCommand + " &",
                 "TP=$!",
                 "cat >/dev/null",
                 "kill $TP 2>/dev/null",

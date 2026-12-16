@@ -183,6 +183,176 @@ namespace TreSSH.Tests
             return _fail;
         }
 
+
+        // ---- Docker: chạy các lệnh của tab Docker NGAY TRÊN MÁY NÀY bằng docker CLI có sẵn ----
+        // Không dùng SSH/container: lớp SSH đã được kiểm chứng ở các tab khác, còn thứ cần xác nhận ở đây là lệnh docker thật + định dạng
+        // JSON thật + thông báo lỗi thật. KHÔNG gắn docker.sock vào container (trao quyền điều khiển toàn bộ Docker của người chạy test).
+        static string LSh(string script, out int exit, params string[] env)
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("sh") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            psi.ArgumentList.Add("-c"); psi.ArgumentList.Add(script);
+            for (int k = 0; k + 1 < env.Length; k += 2) psi.Environment[env[k]] = env[k + 1];
+            using (var p = System.Diagnostics.Process.Start(psi))
+            {
+                var so = p.StandardOutput.ReadToEndAsync(); var se = p.StandardError.ReadToEndAsync();
+                if (!p.WaitForExit(180000)) { try { p.Kill(); } catch { } exit = -1; return "(quá hạn 180s)"; }
+                exit = p.ExitCode;
+                return (so.Result + se.Result);
+            }
+        }
+        static string LSh(string script) { int e; return LSh(script, out e).Trim(); }
+
+        /// AN TOÀN cho daemon đang có dữ liệu thật: mọi thứ test tạo ra mang nhãn tre.test=1 và tiền tố tre-dk-; dọn dẹp CHỈ lọc theo nhãn đó
+        /// (không bao giờ theo tên chung, không prune); các ca thao tác chỉ dùng ID của chính container test vừa tạo.
+        public static int RunDockerLocal()
+        {
+            Console.WriteLine("Kiểm thử Docker trên daemon thật của máy này (chỉ đụng tới thứ có nhãn tre.test=1)");
+            int ex;
+            var ver = LSh("docker version --format '{{.Server.Version}}' 2>&1", out ex).Trim();
+            if (ex != 0) { Console.WriteLine("  (bỏ qua: máy này không có Docker daemon chạy — " + ver.Split('\n')[0] + ")"); return _fail; }
+
+            Func<string, TreSSH.Docker.DockerResult> run = cmd => { int e; var o = LSh(cmd, out e); return TreSSH.Docker.DockerResult.Classify(e, o); };
+            Func<bool, TreSSH.Docker.DockerSnapshot> snap = st => { int e; return TreSSH.Docker.DockerParser.Parse(LSh(TreSSH.Docker.DockerParser.Command(false, st), out e)); };
+            Func<string, TreSSH.Docker.DockerContainer> mine = n => snap(false).Containers.FirstOrDefault(c => c.Name == n);
+            Action cleanup = () => LSh(
+                "ids=$(docker ps -aq --filter label=tre.test=1); [ -n \"$ids\" ] && docker rm -f $ids >/dev/null 2>&1; " +
+                "v=$(docker volume ls -q --filter label=tre.test=1); [ -n \"$v\" ] && docker volume rm $v >/dev/null 2>&1; " +
+                "docker rmi tre-dk-test:1 tre-dk-test:2 >/dev/null 2>&1; true");
+            cleanup();
+
+            var s0 = snap(false);
+            Check(s0.Ok && s0.ServerVersion == ver, "đọc được phiên bản daemon qua đúng script/lệnh của app (base64 | sh)", s0.Error);
+            Console.WriteLine("       → Docker " + s0.ServerVersion + " · " + s0.Containers.Count + " container · " + s0.Images.Count + " image · " + s0.Volumes.Count + " volume · " + s0.Networks.Count + " network (phân tích được cả dữ liệu thật có sẵn, không văng)");
+            Check(s0.Containers.All(c => TreSSH.Docker.DockerCmd.IsContainerId(c.Id)), "mọi container thật đều có ID đúng định dạng 64 hex (bộ kiểm tra ID không loại nhầm container thật nào)");
+            Check(s0.Images.All(im => TreSSH.Docker.DockerCmd.IsImageId(im.Id) && (im.Dangling || TreSSH.Docker.DockerCmd.IsImageRef(im.Ref))), "mọi image thật đều có ID/tham chiếu vượt qua bộ kiểm tra (không loại nhầm image thật nào)",
+                  string.Join(" | ", s0.Images.Where(im => !(TreSSH.Docker.DockerCmd.IsImageId(im.Id) && (im.Dangling || TreSSH.Docker.DockerCmd.IsImageRef(im.Ref)))).Select(im => im.Ref).Take(3)));
+            Check(s0.Volumes.All(v => TreSSH.Docker.DockerCmd.IsVolumeName(v.Name) || v.Name.Length == 64), "mọi volume thật có tên vượt qua bộ kiểm tra (hoặc là volume ẩn danh 64 ký tự)",
+                  string.Join(" | ", s0.Volumes.Where(v => !(TreSSH.Docker.DockerCmd.IsVolumeName(v.Name) || v.Name.Length == 64)).Select(v => v.Name).Take(3)));
+
+            try
+            {
+                LSh("docker run -d --name tre-dk-web --label tre.test=1 --label com.docker.compose.project=tre-dk-proj alpine:3.20 sh -c 'echo started; while :; do echo tick; sleep 1; done'");
+                LSh("docker create --name tre-dk-idle --label tre.test=1 alpine:3.20 sleep 600");
+                LSh("docker volume create --label tre.test=1 tre-dk-vol");
+                System.Threading.Thread.Sleep(1500);
+
+                var web = mine("tre-dk-web"); var idle = mine("tre-dk-idle");
+                Check(web != null && web.IsRunning && web.Image == "alpine:3.20" && web.Id.Length == 64, "thấy container test đang chạy: tên/image/trạng thái/ID 64 hex");
+                Check(web != null && web.Project == "tre-dk-proj", "nhận ra nhãn compose project từ JSON thật", web == null ? "" : web.Project);
+                Check(idle != null && idle.State == "created", "container mới tạo chưa chạy → 'created'", idle == null ? "" : idle.State);
+                if (web == null || idle == null) return _fail;
+
+                var ws = snap(true).Containers.First(c => c.Name == "tre-dk-web");
+                Check(ws.HasStats && ws.Cpu >= 0 && ws.MemUsage.Contains("/") && ws.MemPct >= 0, "stats thật: CPU/RAM của container đang chạy", ws.Cpu + "% " + ws.MemUsage);
+                Check(snap(false).Images.Any(im => im.Ref == "alpine:3.20"), "danh sách image có alpine:3.20");
+                Check(snap(false).Networks.Any(n => n.Name == "bridge" && n.IsBuiltin), "danh sách network có bridge");
+                Check(snap(false).Volumes.Any(v => v.Name == "tre-dk-vol"), "danh sách volume có volume test");
+
+                // Vòng đời container (đúng chuỗi lệnh app gửi)
+                Func<string, string[], TreSSH.Docker.DockerResult> act = (kind, ids) =>
+                    run(kind == "stop" ? TreSSH.Docker.DockerCmd.Stop(ids, 2, false) : kind == "start" ? TreSSH.Docker.DockerCmd.Start(ids, false)
+                      : kind == "restart" ? TreSSH.Docker.DockerCmd.Restart(ids, 2, false) : kind == "pause" ? TreSSH.Docker.DockerCmd.Pause(ids, false)
+                      : TreSSH.Docker.DockerCmd.Unpause(ids, false));
+                var r = act("stop", new[] { web.Id });
+                Check(r.Ok && mine("tre-dk-web").State == "exited", "dừng → exited", r.Message);
+                r = act("start", new[] { web.Id });
+                Check(r.Ok && mine("tre-dk-web").IsRunning, "chạy lại → running", r.Message);
+                r = act("restart", new[] { web.Id });
+                Check(r.Ok && mine("tre-dk-web").IsRunning, "khởi động lại → running", r.Message);
+                r = act("pause", new[] { web.Id });
+                Check(r.Ok && mine("tre-dk-web").IsPaused, "tạm dừng → paused", r.Message);
+                r = act("unpause", new[] { web.Id });
+                Check(r.Ok && mine("tre-dk-web").IsRunning, "bỏ tạm dừng → running", r.Message);
+                r = act("start", new[] { idle.Id, web.Id });
+                Check(r.Ok && mine("tre-dk-idle").IsRunning, "chạy nhiều container một lệnh", r.Message);
+                r = act("stop", new[] { idle.Id, web.Id });
+                Check(r.Ok && !mine("tre-dk-idle").IsRunning && !mine("tre-dk-web").IsRunning, "dừng nhiều container một lệnh", r.Message);
+                act("start", new[] { web.Id });
+
+                var ins = run(TreSSH.Docker.DockerCmd.Inspect(web.Id, false));
+                Check(ins.Ok && Newtonsoft.Json.Linq.JArray.Parse(ins.Output)[0]["Name"].ToString() == "/tre-dk-web", "inspect trả JSON hợp lệ", ins.Message);
+
+                // Theo dõi log + KHÔNG để lại tiến trình `docker logs -f` mồ côi khi đóng kênh (stdin)
+                Func<string> logProcs = () => LSh("ps -axo command | grep -c '[d]ocker logs --tail'");
+                Check(logProcs() == "0", "(điều kiện đầu) chưa có tiến trình `docker logs --tail` nào", logProcs());
+                var psi = new System.Diagnostics.ProcessStartInfo("sh") { RedirectStandardOutput = true, RedirectStandardInput = true, UseShellExecute = false };
+                psi.ArgumentList.Add("-c"); psi.ArgumentList.Add(TreSSH.Docker.DockerCmd.LogsFollow(web.Id, 5, false));
+                var got = new System.Collections.Generic.List<string>();
+                using (var lp = System.Diagnostics.Process.Start(psi))
+                {
+                    var reader = new System.Threading.Thread(() => { string l; while ((l = lp.StandardOutput.ReadLine()) != null) lock (got) got.Add(l); }) { IsBackground = true };
+                    reader.Start();
+                    Check(WaitFor(() => { lock (got) return got.Count(l => l == "tick") >= 3; }, 12000), "docker logs -f thật: nhận các dòng log mới đều đặn", string.Join("|", got.Take(8)));
+                    Check(logProcs() != "0", "trong lúc theo dõi: có tiến trình `docker logs` đang chạy (đúng như mong đợi)");
+                    lp.StandardInput.Close();                  // = kênh SSH đóng: `cat` nhận EOF → kill docker logs
+                    Check(lp.WaitForExit(8000), "đóng stdin → toàn bộ lệnh bọc tự kết thúc");
+                }
+                Check(WaitFor(() => logProcs() == "0", 6000), "sau khi đóng kênh: KHÔNG còn tiến trình `docker logs -f` mồ côi", logProcs());
+
+                // Xóa: container đang chạy bị từ chối nếu không -f (an toàn mặc định)
+                r = run(TreSSH.Docker.DockerCmd.Remove(new[] { web.Id }, false, false, false));
+                Check(!r.Ok && mine("tre-dk-web") != null, "xóa container ĐANG CHẠY không có -f → bị từ chối, container còn nguyên", r.Message);
+                r = run(TreSSH.Docker.DockerCmd.Remove(new[] { web.Id }, true, false, false));
+                Check(r.Ok && mine("tre-dk-web") == null, "xóa với -f → mất khỏi danh sách", r.Message);
+                // `docker rm -f` với container không tồn tại THÀNH CÔNG im lặng (-f bỏ qua container không có); không có -f thì mới báo lỗi.
+                r = run(TreSSH.Docker.DockerCmd.Remove(new[] { web.Id }, true, false, false));
+                Check(r.Ok, "rm -f container đã bị xóa → thành công im lặng (idempotent, đúng hành vi thật của docker)", r.Kind + ": " + r.Output);
+                r = run(TreSSH.Docker.DockerCmd.Remove(new[] { web.Id }, false, false, false));
+                Check(!r.Ok && r.Kind == TreSSH.Docker.DockerErrorKind.NotFound, "rm (không -f) container không tồn tại → NotFound (phân loại đúng thông báo thật)", r.Kind + ": " + r.Output);
+
+                // Image: gỡ tag KHÔNG làm mất image gốc
+                LSh("docker tag alpine:3.20 tre-dk-test:1");
+                Check(snap(false).Images.Any(im => im.Ref == "tre-dk-test:1"), "thấy tag test mới tạo");
+                r = run(TreSSH.Docker.DockerCmd.RemoveImages(new[] { "tre-dk-test:1" }, false, false));
+                var after = snap(false);
+                Check(r.Ok && !after.Images.Any(im => im.Ref == "tre-dk-test:1") && after.Images.Any(im => im.Ref == "alpine:3.20"), "rmi repo:tag chỉ gỡ TAG đó — alpine:3.20 gốc vẫn còn", r.Message);
+                LSh("docker tag alpine:3.20 tre-dk-test:2; docker create --name tre-dk-useimg --label tre.test=1 tre-dk-test:2 sleep 5");
+                r = run(TreSSH.Docker.DockerCmd.RemoveImages(new[] { "tre-dk-test:2" }, false, false));
+                Check(r.Ok || r.Kind == TreSSH.Docker.DockerErrorKind.InUse, "gỡ tag của image có container dùng: gỡ được tag hoặc báo InUse", r.Kind + ": " + r.Output);
+
+                // Volume
+                r = run(TreSSH.Docker.DockerCmd.RemoveVolumes(new[] { "tre-dk-vol" }, false));
+                Check(r.Ok && !snap(false).Volumes.Any(v => v.Name == "tre-dk-vol"), "xóa volume test", r.Message);
+                LSh("docker volume create --label tre.test=1 tre-dk-vol; docker create --name tre-dk-usevol --label tre.test=1 -v tre-dk-vol:/data alpine:3.20 true");
+                r = run(TreSSH.Docker.DockerCmd.RemoveVolumes(new[] { "tre-dk-vol" }, false));
+                Check(!r.Ok && r.Kind == TreSSH.Docker.DockerErrorKind.InUse && snap(false).Volumes.Any(v => v.Name == "tre-dk-vol"), "xóa volume ĐANG được container gắn → InUse (đúng thông báo thật), volume còn nguyên", r.Kind + ": " + r.Output);
+
+                // Pull
+                r = run(TreSSH.Docker.DockerCmd.Pull("alpine:3.20", false));
+                Check(r.Ok, "pull image có sẵn → thành công", r.Output);
+                r = run(TreSSH.Docker.DockerCmd.Pull("tre-dk-khong-ton-tai-xyz:1", false));
+                Check(!r.Ok && r.Message.Length > 0, "pull image không tồn tại → thất bại có thông báo", r.Kind + ": " + r.Message);
+
+                // Vào shell container: đoạn `sh -c` chọn bash/sh chạy được thật (bỏ -t vì không có tty)
+                LSh("docker run -d --name tre-dk-shell --label tre.test=1 alpine:3.20 sleep 120");
+                var shellC = mine("tre-dk-shell");
+                var shellIn = TreSSH.Docker.DockerCmd.ExecShellInput(shellC.Id, false).Replace("exec -it", "exec -i");
+                var shOut = LSh("echo 'echo SHELL_OK; exit' | " + shellIn);
+                Check(shOut.Contains("SHELL_OK"), "lệnh vào shell container chạy được (bash nếu có, không thì sh)", shOut);
+
+                // Phân loại lỗi THẬT của docker CLI (không dùng chuỗi bịa)
+                int e2;
+                var dd = LSh("docker ps 2>&1", out e2, "DOCKER_HOST", "unix:///tmp/tre-khong-co-daemon.sock");
+                Check(TreSSH.Docker.DockerResult.Classify(e2, dd).Kind == TreSSH.Docker.DockerErrorKind.DaemonDown, "daemon không kết nối được → DaemonDown (thông báo thật)", dd.Split('\n')[0]);
+                var ni = LSh("PATH=/khong/co/gi docker ps 2>&1", out e2);
+                Check(TreSSH.Docker.DockerResult.Classify(e2, ni).Kind == TreSSH.Docker.DockerErrorKind.NotInstalled, "không có lệnh docker → NotInstalled (thông báo thật)", ni.Split('\n')[0]);
+                var sd = LSh("sudo -n true 2>&1", out e2);
+                if (e2 != 0) Check(TreSSH.Docker.DockerResult.Classify(e2, sd).Kind == TreSSH.Docker.DockerErrorKind.SudoPassword, "sudo -n cần mật khẩu → SudoPassword (thông báo thật)", sd.Split('\n')[0]);
+                else Console.WriteLine("       (bỏ qua ca SudoPassword: máy này có sudo không cần mật khẩu)");
+                LSh("rm -f /tmp/tre-nosock; touch /tmp/tre-nosock; chmod 000 /tmp/tre-nosock");
+                var np = LSh("docker ps 2>&1", out e2, "DOCKER_HOST", "unix:///tmp/tre-nosock");
+                var npKind = TreSSH.Docker.DockerResult.Classify(e2, np).Kind;
+                Console.WriteLine("       (thông tin) socket không đủ quyền trên macOS báo: \"" + np.Split('\n')[0].Trim() + "\" → " + npKind);
+                LSh("rm -f /tmp/tre-nosock");
+                Check(npKind == TreSSH.Docker.DockerErrorKind.NoPermission || npKind == TreSSH.Docker.DockerErrorKind.DaemonDown, "socket không truy cập được → báo NoPermission hoặc DaemonDown (có hướng dẫn), không rơi vào 'Other'", npKind + ": " + np.Split('\n')[0]);
+            }
+            finally { cleanup(); }
+            var left = LSh("docker ps -aq --filter label=tre.test=1 | wc -l | tr -d ' '");
+            Check(left == "0", "dọn sạch: không còn container test nào (chỉ lọc theo nhãn tre.test=1)", left);
+            Check(LSh("docker volume ls -q --filter label=tre.test=1 | wc -l | tr -d ' '") == "0", "dọn sạch: không còn volume test nào");
+            return _fail;
+        }
+
         public static int Run(string[] a)
         {
             string host = a[1]; int port = int.Parse(a[2]); string user = a[3], pass = a[4], root = a[5];

@@ -21,7 +21,7 @@ namespace TreSSH.Logs
         static readonly int[] Backoff = { 3, 3, 5, 5, 10, 10, 20, 30 };
 
         readonly ConnectionInfo _ci;
-        readonly string _path;
+        readonly Func<int, string> _commandFor;     // dựng lệnh theo số dòng đầu (lần nối lại dùng 0)
         readonly int _initialLines;
         readonly bool _autoReconnect;
         readonly ManualResetEventSlim _wake = new ManualResetEventSlim(false);
@@ -38,11 +38,17 @@ namespace TreSSH.Logs
         /// Đổi trạng thái + thông điệp (gọi từ luồng nền).
         public event Action<LogState, string> StateChanged;
 
+        /// Theo dõi một file log (tail -F).
         public LogSession(ConnectionInfo ci, string path, int initialLines, bool autoReconnect)
+            : this(ci, n => LogCommand.Build(path, n), initialLines, autoReconnect) { }
+
+        /// Theo dõi MỘT LỆNH bất kỳ chạy liên tục (vd `docker logs -f`). commandFor phải trả về lệnh đã bọc bằng LogCommand.WrapFollow
+        /// để kênh đóng thì lệnh cũng bị kill. Dùng chung cơ chế tự nối lại / không thử lại khi lỗi xác thực.
+        public LogSession(ConnectionInfo ci, Func<int, string> commandFor, int initialLines, bool autoReconnect)
         {
-            // Dựng thử lệnh ngay để báo lỗi đường dẫn/số dòng sớm (ném ArgumentException) thay vì lúc đang kết nối.
-            LogCommand.Build(path, initialLines);
-            _ci = ci; _path = path; _initialLines = initialLines; _autoReconnect = autoReconnect;
+            // Dựng thử lệnh ngay để báo lỗi đường dẫn/số dòng/ID sớm (ném ArgumentException) thay vì lúc đang kết nối.
+            commandFor(initialLines);
+            _ci = ci; _commandFor = commandFor; _initialLines = initialLines; _autoReconnect = autoReconnect;
         }
 
         public void Start()
@@ -95,7 +101,7 @@ namespace TreSSH.Logs
             lock (_lock) { if (_stop) { client.Dispose(); return; } _client = client; }
             client.Connect();
 
-            using (var cmd = client.CreateCommand(LogCommand.Build(_path, initialLines)))
+            using (var cmd = client.CreateCommand(_commandFor(initialLines)))
             {
                 var ar = cmd.BeginExecute();
                 onRunning();
