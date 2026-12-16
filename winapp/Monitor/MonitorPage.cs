@@ -51,7 +51,7 @@ namespace TreSSH.Monitor
         {
             Dock = DockStyle.Fill;
 
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34, Padding = new Padding(8, 4, 8, 0), WrapContents = false };
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(8, 4, 8, 0), WrapContents = true };
             var cbo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 90 };
             foreach (var s in Intervals) cbo.Items.Add(s + " giây");
             cbo.SelectedIndex = 1;

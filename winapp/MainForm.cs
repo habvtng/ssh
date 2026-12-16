@@ -23,6 +23,7 @@ namespace TreSSH
         readonly ListBox _serverList = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, BorderStyle = BorderStyle.None };
         readonly TabControl _tabs = new TabControl { Dock = DockStyle.Fill };
         List<HostInfo> _hosts;
+        SplitContainer _outer, _fileSplit;
         MonitorPage _monitor;
         NotifyIcon _tray;
         TabPage _monitorTab;
@@ -57,7 +58,7 @@ namespace TreSSH
             var side = new Panel { Dock = DockStyle.Fill };
             var head = new Label { Text = "SERVER", Dock = DockStyle.Top, Height = 26, Padding = new Padding(8, 6, 0, 0),
                                    Font = new Font(Font, FontStyle.Bold), ForeColor = SystemColors.GrayText };
-            var sideBtns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 104, Padding = new Padding(4) };
+            var sideBtns = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Padding = new Padding(4) };
             var btnOpen = new Button { Text = "Terminal", AutoSize = true };
             var btnMon = new Button { Text = "Giám sát", AutoSize = true };
             var btnProc = new Button { Text = "Tiến trình", AutoSize = true };
@@ -109,7 +110,8 @@ namespace TreSSH
             _tabs.MouseUp += Tabs_MouseUp;
             _tabs.SelectedIndexChanged += (s, e) => FocusSelectedTerminal();
 
-            var outer = new SplitContainer { Dock = DockStyle.Fill, SplitterDistance = 190, FixedPanel = FixedPanel.Panel1 };
+            var outer = new SplitContainer { Dock = DockStyle.Fill, FixedPanel = FixedPanel.Panel1, Panel1MinSize = 170 };
+            _outer = outer; _fileSplit = split;
             outer.Panel1.Controls.Add(side);
             outer.Panel2.Controls.Add(_tabs);
 
@@ -129,6 +131,26 @@ namespace TreSSH
             Controls.Add(menu);
             MainMenuStrip = menu;
         }
+
+        // SplitterDistance đặt trong constructor bị WinForms ép lại theo kích thước tạm lúc đó (SplitContainer mặc định rất nhỏ),
+        // nên thanh bên chỉ còn ~130px thay vì 190px → nút bị cắt. Phải đặt SAU khi form có kích thước thật.
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            FixSplitters();
+        }
+
+        void FixSplitters()
+        {
+            try
+            {
+                if (_outer != null) _outer.SplitterDistance = Math.Max(_outer.Panel1MinSize, Math.Min(210, _outer.Width / 3));
+                if (_fileSplit != null && _fileSplit.Width > 200) _fileSplit.SplitterDistance = _fileSplit.Width / 2;
+            }
+            catch (InvalidOperationException) { /* kích thước chưa đủ — giữ mặc định */ }
+        }
+
+        internal void FixSplittersForTest() { FixSplitters(); }
 
         void RefreshHosts()
         {

@@ -23,7 +23,7 @@ namespace TreSSH.Logs
         readonly ConnectionInfo _ci;
         readonly LogBuffer _buf = new LogBuffer();
 
-        readonly ComboBox _path = new ComboBox { Width = 380, DropDownStyle = ComboBoxStyle.DropDown };
+        readonly ComboBox _path = new ComboBox { Width = 340, DropDownStyle = ComboBoxStyle.DropDown };
         readonly ComboBox _initial = new ComboBox { Width = 70, DropDownStyle = ComboBoxStyle.DropDownList };
         readonly Button _btnStart = new Button { Text = "Bắt đầu", AutoSize = true };
         readonly CheckBox _auto = new CheckBox { Text = "Tự nối lại", Checked = true, AutoSize = true, Padding = new Padding(0, 4, 0, 0) };
@@ -66,6 +66,7 @@ namespace TreSSH.Logs
         // Để selftest CI kiểm tra.
         internal ListView List { get { return _lv; } }
         internal Control ToolbarPanel { get; private set; }
+        internal Control Toolbar2 { get; private set; }
         internal TextBox FilterBox { get { return _filter; } }
         internal CheckBox RegexBox { get { return _regex; } }
         internal ComboBox LevelBox { get { return _level; } }
@@ -92,7 +93,7 @@ namespace TreSSH.Logs
             typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(_lv, true, null);
 
             // ----- Thanh công cụ (hai hàng) -----
-            var row1 = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34, Padding = new Padding(8, 4, 8, 0), WrapContents = false };
+            var row1 = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(8, 4, 8, 0), WrapContents = true };
             row1.Controls.Add(new Label { Text = "File:", AutoSize = true, Padding = new Padding(0, 6, 2, 0) });
             row1.Controls.Add(_path);
             row1.Controls.Add(new Label { Text = "  Dòng đầu:", AutoSize = true, Padding = new Padding(0, 6, 2, 0) });
@@ -103,7 +104,7 @@ namespace TreSSH.Logs
             row1.Controls.Add(_btnStart);
             row1.Controls.Add(_auto);
 
-            var row2 = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34, Padding = new Padding(8, 2, 8, 0), WrapContents = false };
+            var row2 = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(8, 2, 8, 0), WrapContents = true };
             row2.Controls.Add(new Label { Text = "Lọc:", AutoSize = true, Padding = new Padding(0, 6, 2, 0) });
             row2.Controls.Add(_filter);
             row2.Controls.Add(_regex);
@@ -118,7 +119,7 @@ namespace TreSSH.Logs
             var copy = new Button { Text = "Sao chép", AutoSize = true };
             var save = new Button { Text = "Lưu…", AutoSize = true };
             row2.Controls.AddRange(new Control[] { clear, copy, save });
-            ToolbarPanel = row1;
+            ToolbarPanel = row1; Toolbar2 = row2;
 
             // Gợi ý đường dẫn: gần đây của server này trước, rồi các file log phổ biến
             var items = new List<string>(LogPathStore.Recent(_hostId));

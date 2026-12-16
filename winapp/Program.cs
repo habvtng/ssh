@@ -167,6 +167,38 @@ namespace TreSSH
             }
         }
 
+        /// Dò mọi nút/ô nhập/nhãn nằm LỌT RA NGOÀI vùng của control cha (bị cắt, người dùng không thấy hoặc không bấm được).
+        /// Đây là loại lỗi bố cục mà đếm điểm ảnh không bao giờ bắt được — chỉ lộ ra khi nhìn ảnh thật (đã gặp: nút thanh bên biến mất,
+        /// nút "Lưu…" mất chữ ở cỡ cửa sổ mặc định).
+        static System.Collections.Generic.List<string> FindClipped(Control root)
+        {
+            var bad = new System.Collections.Generic.List<string>();
+            Action<Control> walk = null;
+            walk = parent =>
+            {
+                foreach (Control c in parent.Controls)
+                {
+                    if (!c.Visible) continue;
+                    bool leaf = c is Button || c is CheckBox || c is ComboBox || c is TextBox || (c is Label && ((Label)c).AutoSize);
+                    var cs = parent.ClientSize;
+                    if (leaf && (c.Right > cs.Width + 1 || c.Bottom > cs.Height + 1 || c.Left < -1 || c.Top < -1))
+                        bad.Add(parent.GetType().Name + " > " + c.GetType().Name + " \"" + c.Text + "\" (" + c.Left + "," + c.Top + " → " + c.Right + "," + c.Bottom + " trong " + cs.Width + "x" + cs.Height + ")");
+                    walk(c);
+                }
+            };
+            walk(root);
+            return bad;
+        }
+
+        static System.Collections.Generic.List<T> FindAll<T>(Control root) where T : Control
+        {
+            var l = new System.Collections.Generic.List<T>();
+            Action<Control> walk = null;
+            walk = parent => { foreach (Control c in parent.Controls) { if (c is T) l.Add((T)c); walk(c); } };
+            walk(root);
+            return l;
+        }
+
         static int _selfFail;
         static void Expect(bool ok, string what)
         {
@@ -363,6 +395,57 @@ namespace TreSSH
                     var sel = lp.SelectedText();
                     Expect(sel.Contains("boom 0") && sel.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries).Length == 2, "log · sao chép đúng 2 dòng đang chọn");
                 }
+
+                // ---- Bố cục: không có control nào bị cắt ----
+                // Tự kiểm tra bộ dò: nếu nó không bao giờ báo gì thì cả nhóm ca "không bị cắt" bên dưới đều vô nghĩa.
+                using (var probe = new Panel { Width = 100, Height = 50 })
+                {
+                    probe.Controls.Add(new Button { Text = "trong", Left = 5, Top = 5, Width = 40, Height = 20 });
+                    probe.CreateControl();
+                    Expect(FindClipped(probe).Count == 0, "bộ dò: nút nằm trọn trong vùng → không báo");
+                    probe.Controls.Add(new Button { Text = "ngoài-phải", Left = 80, Top = 5, Width = 60, Height = 20 });
+                    probe.Controls.Add(new Button { Text = "ngoài-dưới", Left = 5, Top = 40, Width = 40, Height = 30 });
+                    var got = FindClipped(probe);
+                    Expect(got.Count == 2 && got.Any(x => x.Contains("ngoài-phải")) && got.Any(x => x.Contains("ngoài-dưới")), "bộ dò: nút lọt ra ngoài (phải, dưới) → báo đủ 2 nút (" + got.Count + ")");
+                }
+                foreach (var w in new[] { 800, 1100 })
+                {
+                    using (var mp = new Monitor.MonitorPage { Width = w, Height = 500 }) { mp.CreateControl(); mp.PerformLayout(); var bad = FindClipped(mp); Expect(bad.Count == 0, "không bị cắt · tab Giám sát ở rộng " + w + "px" + (bad.Count > 0 ? ": " + string.Join(" | ", bad) : "")); }
+                    using (var pp2 = new Monitor.ProcessPage("s", null) { Width = w, Height = 500 }) { pp2.CreateControl(); pp2.PerformLayout(); var bad = FindClipped(pp2); Expect(bad.Count == 0, "không bị cắt · tab Tiến trình ở rộng " + w + "px" + (bad.Count > 0 ? ": " + string.Join(" | ", bad) : "")); }
+                    using (var lp2 = new Logs.LogPage("s", "id", null) { Width = w, Height = 500 })
+                    {
+                        lp2.CreateControl(); lp2.PerformLayout();
+                        var bad = FindClipped(lp2);
+                        Expect(bad.Count == 0, "không bị cắt · tab Log ở rộng " + w + "px" + (bad.Count > 0 ? ": " + string.Join(" | ", bad) : ""));
+                        // Hai hàng công cụ không được chồng lên nhau hay đè lên danh sách (kể cả khi tự xuống dòng ở cửa sổ hẹp)
+                        Expect(lp2.Toolbar2.Top >= lp2.ToolbarPanel.Bottom - 1 && lp2.List.Top >= lp2.Toolbar2.Bottom - 1, "bố cục · tab Log ở rộng " + w + "px: hai hàng công cụ không chồng nhau, danh sách nằm dưới cả hai (" + lp2.ToolbarPanel.Bottom + " / " + lp2.Toolbar2.Bottom + " / " + lp2.List.Top + ")");
+                    }
+                }
+                var tmpLayout = Path.Combine(Path.GetTempPath(), "tressh-layout-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                Directory.CreateDirectory(tmpLayout);
+                HostStore.DirOverride = tmpLayout;     // KHÔNG đụng hosts.json thật
+                try
+                {
+                    HostStore.Save(new System.Collections.Generic.List<HostInfo> { new HostInfo { Label = "srv-a", Host = "10.0.0.1", Username = "root", PasswordEnc = Secret.Protect("x") } });
+                    using (var mf = new MainForm())
+                    {
+                        mf.StartPosition = FormStartPosition.Manual; mf.Location = new System.Drawing.Point(-5000, -5000); mf.ShowInTaskbar = false;
+                        mf.Size = new System.Drawing.Size(1200, 700);
+                        mf.Show(); mf.PreviewOpenLog(); Application.DoEvents();
+                        foreach (var sz in new[] { new System.Drawing.Size(1200, 700), new System.Drawing.Size(1000, 640) })
+                        {
+                            mf.Size = sz; Application.DoEvents(); mf.PerformLayout();
+                            var bad = FindClipped(mf);
+                            Expect(bad.Count == 0, "không bị cắt · cửa sổ chính " + sz.Width + "x" + sz.Height + (bad.Count > 0 ? ": " + string.Join(" | ", bad) : ""));
+                            var want = new[] { "Terminal", "Giám sát", "Tiến trình", "Log file", "Quản lý…" };
+                            var btns = FindAll<Button>(mf).Where(b => b.Visible && want.Contains(b.Text)).Select(b => b.Text).ToList();
+                            Expect(want.All(w2 => btns.Contains(w2)), "cửa sổ chính " + sz.Width + "x" + sz.Height + ": thấy đủ 5 nút ở thanh bên (" + string.Join(", ", btns) + ")");
+                            var list = FindAll<ListBox>(mf).FirstOrDefault();
+                            Expect(list != null && list.Width >= 165, "cửa sổ chính " + sz.Width + "x" + sz.Height + ": thanh bên rộng ≥ 165px (thực tế " + (list == null ? -1 : list.Width) + ")");
+                        }
+                    }
+                }
+                finally { HostStore.DirOverride = null; try { Directory.Delete(tmpLayout, true); } catch { } }
 
                 // ---- Cảnh báo: thẻ đỏ khi có cảnh báo ----
                 Func<bool, int> redBorder = withAlert =>

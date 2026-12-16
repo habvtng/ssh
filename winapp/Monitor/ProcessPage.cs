@@ -49,7 +49,7 @@ namespace TreSSH.Monitor
             // Giảm nhấp nháy khi làm mới (ListView không có thuộc tính DoubleBuffered công khai).
             typeof(Control).GetProperty("DoubleBuffered", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(_lv, true, null);
 
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 36, Padding = new Padding(8, 4, 8, 0), WrapContents = false };
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(8, 4, 8, 0), WrapContents = true };
             var refresh = new Button { Text = "Làm mới", AutoSize = true };
             refresh.Click += async (s, e) => await RefreshAsync();
             bar.Controls.Add(new Label { Text = "Lọc:", AutoSize = true, Padding = new Padding(0, 6, 4, 0) });
