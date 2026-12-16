@@ -61,6 +61,8 @@ namespace TreSSH
         /// Xuất ảnh giao diện ở chế độ Sáng (thư mục dir) rồi chế độ Tối + bảng màu Dracula (dir/toi).
         static int RenderPreview(string dir)
         {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);       // chỉ được gọi MỘT lần, trước khi có cửa sổ nào
             var tmpSet = Path.Combine(Path.GetTempPath(), "tressh-prevset-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Directory.CreateDirectory(tmpSet);
             HostStore.DirOverride = tmpSet;            // KHÔNG đụng settings.json thật
@@ -79,8 +81,6 @@ namespace TreSSH
         {
             try
             {
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
                 Directory.CreateDirectory(dir);
                 var t0 = new DateTime(2026, 1, 1, 12, 0, 0);
 
