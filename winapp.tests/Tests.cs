@@ -79,6 +79,7 @@ namespace TreSSH.Tests
             Metrics();
             TermNames();
             ThemeTests();
+            UpdateTests();
             Alerts();
             Processes();
             History();
@@ -323,6 +324,45 @@ namespace TreSSH.Tests
                 Check(line.Any(cc => cc.Ch == 'Q' && cc.Fg == dr.Ansi[1]), "chữ in SAU khi đổi theme dùng màu mới");
             }
             finally { TerminalScreen.SetPalette(oldPal); }
+        }
+
+        static void UpdateTests()
+        {
+            Func<string, AppVersion> V = s => { AppVersion v; return AppVersion.TryParse(s, out v) ? v : null; };
+            Check(V("v26.7.3").CompareTo(V("26.7.3")) == 0 && V("26.7").CompareTo(V("26.7.0")) == 0, "phiên bản: bỏ v, thiếu thành phần = 0");
+            Check(V("26.12.0").CompareTo(V("26.7.3")) > 0 && V("26.7.10").CompareTo(V("26.7.9")) > 0 && V("27.0.0").CompareTo(V("26.12.9")) > 0, "phiên bản: so theo số, không so chuỗi");
+            foreach (var bad in new[] { "", "v", "1.a", "26.7.3-beta", "1..2", "1.2.3.4.5", "-1", "1 .2", "99999999999999999999", null })
+                Check(V(bad) == null, "phiên bản không hợp lệ: '" + bad + "'");
+
+            Check(UpdateCore.IsTrusted("https://github.com/habvtng/ssh/releases/download/v1/TreSSH.exe"), "link đúng repo được tin");
+            foreach (var bad in new[] { "http://github.com/habvtng/ssh/releases", "https://evil.com/habvtng/ssh/x.exe", "https://github.com.evil.com/habvtng/ssh/x",
+                                        "https://github.com/other/ssh/x.exe", "https://user@github.com/habvtng/ssh/x.exe", "https://github.com:8443/habvtng/ssh/x.exe",
+                                        "https://github.com/habvtng/ssh/../../other/x.exe", "file:///habvtng/ssh/x", "calc.exe", "", null })
+                Check(!UpdateCore.IsTrusted(bad), "từ chối link: " + bad);
+
+            Func<string, string, bool, bool, string, Release> R = (tag, asset, draft, pre, host) => new Release
+            {
+                Tag = tag, Body = "ghi chú " + tag, Draft = draft, Prerelease = pre, Page = host + "/releases/tag/" + tag,
+                Assets = new List<ReleaseAsset> { new ReleaseAsset { Name = asset, Url = host + "/releases/download/" + tag + "/" + asset } }
+            };
+            const string H = "https://github.com/habvtng/ssh";
+            var rs = new[] { R("v26.7.3", "TreSSH.dmg", false, false, H), R("v26.9.0", "TreSSH.exe", false, false, H), R("v27.0.0", "TreSSH.exe", true, false, H),
+                             R("v28.0.0", "TreSSH.exe", false, true, H), R("nightly", "TreSSH.exe", false, false, H), R("v29.0.0", "Tre SSH_1.0.0_x64-setup.exe", false, false, H) };
+            var a = UpdateCore.Evaluate(rs, "26.7.3");
+            Check(a.State == UpdateState.Available && a.Info.Version == "26.9.0" && a.Info.AssetName == "TreSSH.exe" && a.Info.Notes.Contains("26.9.0"),
+                  "chọn bản mới nhất CÓ TreSSH.exe, bỏ nháp/thử nghiệm/tag lạ/bộ cài khác", a.Info == null ? a.State.ToString() : a.Info.Version);
+            Check(UpdateCore.Evaluate(rs, "26.9.0").State == UpdateState.UpToDate && UpdateCore.Evaluate(rs, "26.12.0").State == UpdateState.UpToDate, "đang bằng/mới hơn bản phát hành → không báo");
+            Check(UpdateCore.Evaluate(new[] { R("v26.12.0", "TreSSH.dmg", false, false, H) }, "1.0").State == UpdateState.NoRelease, "không có TreSSH.exe nào → NoRelease");
+            Check(UpdateCore.Evaluate(new[] { R("v30.0.0", "TreSSH.exe", false, false, "https://evil.com/habvtng/ssh") }, "1.0").State == UpdateState.NoRelease, "link ngoài github.com không bao giờ được đề nghị");
+
+            var json = "[{\"tag_name\":\"v26.13.1\",\"body\":\"x\",\"draft\":false,\"prerelease\":false,\"html_url\":\"" + H + "/releases/tag/v26.13.1\",\"assets\":[{\"name\":\"TreSSH.exe\",\"browser_download_url\":\"" + H + "/releases/download/v26.13.1/TreSSH.exe\"}]},{\"tag_name\":\"v1\"}]";
+            var p = UpdateCore.Parse(json);
+            Check(p.Count == 2 && p[0].Assets.Count == 1 && UpdateCore.Evaluate(p, "26.12.0").Info.Version == "26.13.1", "đọc JSON của GitHub (kể cả release thiếu trường)");
+
+            var now = DateTime.UtcNow;
+            Check(UpdateCore.ShouldAutoCheck(true, DateTime.MinValue, now), "chưa kiểm lần nào → kiểm");
+            Check(!UpdateCore.ShouldAutoCheck(true, now.AddHours(-1), now) && UpdateCore.ShouldAutoCheck(true, now.AddHours(-25), now), "tối đa mỗi ngày một lần");
+            Check(UpdateCore.ShouldAutoCheck(true, now.AddDays(5), now) && !UpdateCore.ShouldAutoCheck(false, DateTime.MinValue, now), "đồng hồ lùi → kiểm lại; tắt → không kiểm");
         }
 
         static void TermNames()

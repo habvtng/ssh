@@ -27,6 +27,7 @@ namespace TreSSH
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Report(e.ExceptionObject as Exception);
 
             ThemeManager.Initialize();       // đọc cài đặt giao diện (Sáng/Tối, bảng màu terminal) trước khi tạo cửa sổ
+            MainForm.AutoUpdateCheck = true;
             Application.Run(new MainForm());
             return 0;
         }
@@ -806,6 +807,41 @@ namespace TreSSH
                     }
                 }
                 finally { ThemeManager.SetAppearance(AppearanceMode.Light, false); ThemeManager.SetTerminalTheme("default", false); HostStore.DirOverride = null; try { Directory.Delete(tmpTheme, true); } catch { } }
+
+                // ---- Kiểm tra bản mới: menu + hộp thoại ----
+                var tmpUpd = Path.Combine(Path.GetTempPath(), "tressh-upd-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                Directory.CreateDirectory(tmpUpd);
+                HostStore.DirOverride = tmpUpd;
+                try
+                {
+                    Expect(!MainForm.AutoUpdateCheck, "cập nhật: chế độ test không tự gọi ra mạng");
+                    Expect(MainForm.CurrentVersion.StartsWith("26."), "cập nhật: exe mang số phiên bản NĂM.THÁNG.BẢN VÁ (" + MainForm.CurrentVersion + ")");
+                    using (var mf = new MainForm())
+                    {
+                        var menu = FindAll<MenuStrip>(mf).First();
+                        var help = menu.Items.OfType<ToolStripMenuItem>().First(i => i.Text == "&Trợ giúp");
+                        Expect(help.DropDownItems["mi-check-update"] != null && help.DropDownItems["mi-help"] != null, "cập nhật: menu Trợ giúp có 'Kiểm tra bản mới…' và 'Hướng dẫn'");
+                        var auto = (ToolStripMenuItem)help.DropDownItems["mi-auto-update"];
+                        Expect(auto.Checked, "cập nhật: tự kiểm tra bật mặc định");
+                        auto.Checked = false;
+                        Expect(!AppSettings.Load().CheckUpdates, "cập nhật: tắt tự kiểm tra được lưu");
+                        auto.Checked = true;
+                    }
+                    var info = new UpdateInfo { Version = "27.1.0", Notes = "Sửa lỗi A\nThêm B", AssetName = "TreSSH.exe", PageUrl = "https://github.com/habvtng/ssh/releases", DownloadUrl = "https://github.com/habvtng/ssh/releases/download/v27.1.0/TreSSH.exe" };
+                    using (var uf = new UpdateForm(info, "26.12.0"))
+                    {
+                        uf.StartPosition = FormStartPosition.Manual; uf.Location = new System.Drawing.Point(-5000, -5000); uf.ShowInTaskbar = false;
+                        uf.Show(); Application.DoEvents(); uf.PerformLayout();
+                        var bad = FindClipped(uf);
+                        Expect(bad.Count == 0, "cập nhật: hộp thoại không bị cắt" + (bad.Count > 0 ? ": " + string.Join(" | ", bad) : ""));
+                        var btns = FindAll<Button>(uf).Select(b => b.Text).OrderBy(x => x, StringComparer.Ordinal).ToList();
+                        Expect(btns.Count == 3 && btns.Contains("Tải về") && btns.Contains("Để sau") && btns.Contains("Bỏ qua bản này"), "cập nhật: đủ 3 nút Tải về / Bỏ qua / Để sau");
+                        var notes = FindAll<TextBox>(uf).First(t => t.Name == "upd-notes");
+                        Expect(notes.Text.Contains("Sửa lỗi A\r\nThêm B"), "cập nhật: ghi chú xuống dòng đúng kiểu Windows");
+                        Expect(FindAll<Label>(uf).First(l => l.Name == "upd-head").Text.Contains("27.1.0"), "cập nhật: tiêu đề nêu số bản mới");
+                    }
+                }
+                finally { HostStore.DirOverride = null; try { Directory.Delete(tmpUpd, true); } catch { } }
 
                 // ---- Cảnh báo: thẻ đỏ khi có cảnh báo ----
                 Func<bool, int> redBorder = withAlert =>

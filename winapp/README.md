@@ -44,6 +44,15 @@ Mở được **nhiều phiên cùng lúc**, kể cả nhiều phiên tới cùn
 Chạy được vim / nano / htop / less / tmux (màn hình phụ, 256 màu + truecolor, phím mũi tên application mode,
 bracketed paste, đổi cỡ cửa sổ báo tới server). Gõ tiếng Việt qua Unikey/EVKey hoạt động như thường.
 
+### Kiểm tra bản mới
+
+**Trợ giúp → Kiểm tra bản mới…**, và tự kiểm tra lúc mở app (tối đa mỗi ngày một lần, tắt được ở cùng menu). App hỏi GitHub Releases
+của `habvtng/ssh`, lấy bản mới nhất có tệp `TreSSH.exe` (bỏ nháp/thử nghiệm); có bản mới thì hiện ghi chú và nút **Tải về** (mở link trên
+github.com — app **không** tự tải hay tự chạy gì). Không gửi thông tin server/tài khoản nào.
+
+**Phát hành bản mới:** số phiên bản dạng `NĂM.THÁNG.BẢN VÁ` (vd `26.12.1`). Windows: push tag `v26.12.1` — CI tự đóng số đó vào exe và đưa lên Releases.
+macOS: sửa `MARKETING_VERSION` trong `app/project.yml`, `xcodegen generate`, build, đóng `.dmg` và đính kèm vào cùng release.
+
 ### Giao diện: Sáng / Tối + bảng màu terminal
 
 Menu **Cài đặt → Giao diện…** (`Ctrl+,`). Chọn là **áp dụng ngay** và được nhớ (`%APPDATA%\TreSSH\settings.json`).

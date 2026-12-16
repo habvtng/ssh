@@ -23,6 +23,7 @@
     <Compile Include="../winapp/Terminal/TermNaming.cs" />
     <Compile Include="../winapp/Themes.cs" />
     <Compile Include="../winapp/AppSettings.cs" />
+    <Compile Include="../winapp/UpdateCore.cs" />
     <Compile Include="../winapp/Monitor/MetricsParser.cs" />
     <Compile Include="../winapp/Monitor/MetricsPoller.cs" />
     <Compile Include="../winapp/Monitor/AlertEngine.cs" />

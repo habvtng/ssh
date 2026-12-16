@@ -20,7 +20,12 @@ jobs:
           dotnet-version: "8.0.x"
 
       - name: Build
-        run: dotnet build winapp/TreSSH.Win.csproj -c Release
+        shell: pwsh
+        run: |
+          # Build theo tag vX.Y.Z → đóng đúng số đó vào exe (app dùng để so bản mới).
+          $extra = @()
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $extra += "-p:Version=$($env:GITHUB_REF_NAME.TrimStart('v'))" }
+          dotnet build winapp/TreSSH.Win.csproj -c Release @extra
 
       # 359 ca: parser VT100/xterm (màu, cuộn, alt screen, UTF-8 tách gói, resize…) + phân tích số đo + bộ máy cảnh báo + tiến trình/kill + lịch sử biểu đồ + cổng SCP an toàn + lõi theo dõi log + lõi Docker.
       - name: Test lõi terminal

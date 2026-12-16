@@ -9,6 +9,10 @@ namespace TreSSH
     {
         public AppearanceMode Appearance = AppearanceMode.System;
         public string TerminalTheme = global::TreSSH.TerminalTheme.DefaultId;
+        // Kiểm tra bản mới
+        public bool CheckUpdates = true;
+        public DateTime LastUpdateCheckUtc = DateTime.MinValue;
+        public string SkippedVersion = "";
 
         static string Path_ { get { return Path.Combine(HostStore.Dir, "settings.json"); } }
 

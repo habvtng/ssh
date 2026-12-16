@@ -92,7 +92,14 @@ namespace TreSSH
             mTab.DropDownItems.Add(new ToolStripMenuItem("Đóng tab hiện tại", null, (s, e) => { var t = _sec[_current].Tabs; if (t != null) RequestClose(t.SelectedTab); }) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.W });
             var mSettings = new ToolStripMenuItem("&Cài đặt");
             mSettings.DropDownItems.Add(new ToolStripMenuItem("Giao diện (Sáng/Tối, màu terminal)…", null, (s, e) => ShowSettings()) { ShortcutKeys = Keys.Control | Keys.Oemcomma });
-            var mHelp = new ToolStripMenuItem("&Trợ giúp", null, (s, e) => ShowHelp());
+            var mHelp = new ToolStripMenuItem("&Trợ giúp");
+            mHelp.DropDownItems.Add(new ToolStripMenuItem("Hướng dẫn sử dụng", null, (s, e) => ShowHelp()) { Name = "mi-help" });
+            mHelp.DropDownItems.Add(new ToolStripMenuItem("Kiểm tra bản mới…", null, (s, e) => CheckForUpdates(true)) { Name = "mi-check-update" });
+            var miAuto = new ToolStripMenuItem("Tự kiểm tra khi mở app (mỗi ngày một lần)") { Name = "mi-auto-update", CheckOnClick = true, Checked = ThemeManager.Settings.CheckUpdates };
+            miAuto.CheckedChanged += (s, e) => { ThemeManager.Settings.CheckUpdates = miAuto.Checked; ThemeManager.Settings.Save(); };
+            mHelp.DropDownItems.Add(miAuto);
+            mHelp.DropDownItems.Add(new ToolStripSeparator());
+            mHelp.DropDownItems.Add(new ToolStripMenuItem("Phiên bản " + CurrentVersion) { Name = "mi-version", Enabled = false });
             menu.Items.AddRange(new ToolStripItem[] { mServer, mTab, mSettings, mHelp });
 
             // ----- Các mục -----
@@ -198,6 +205,68 @@ namespace TreSSH
             ThemeManager.Attach(this);
         }
 
+        // ---------- Kiểm tra bản mới ----------
+
+        /// Chỉ Program.Main bật (chạy thật): test/xuất ảnh không được tự gọi ra mạng.
+        public static bool AutoUpdateCheck;
+        bool _checkingUpdate;
+
+        public static string CurrentVersion
+        {
+            get { var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version; return v.Major + "." + v.Minor + "." + v.Build; }
+        }
+
+        async void CheckForUpdates(bool manual)
+        {
+            if (_checkingUpdate) return;
+            _checkingUpdate = true;
+            if (manual) _status.Text = "Đang kiểm tra bản mới…";
+            try
+            {
+                var result = await Task.Run(() => UpdateCore.Evaluate(UpdateCore.Parse(UpdateClient.FetchReleasesJson()), CurrentVersion));
+                if (IsDisposed) return;
+                ThemeManager.Settings.LastUpdateCheckUtc = DateTime.UtcNow;
+                ThemeManager.Settings.Save();
+                if (result.State == UpdateState.Available)
+                {
+                    _status.Text = "Có bản mới " + result.Info.Version;
+                    if (manual || ThemeManager.Settings.SkippedVersion != result.Info.Version) OfferUpdate(result.Info);
+                }
+                else if (manual)
+                {
+                    var msg = result.State == UpdateState.UpToDate
+                        ? "Đang dùng bản " + CurrentVersion + ". Bản phát hành mới nhất cho Windows là " + result.Latest + "."
+                        : "Chưa có bản phát hành nào cho Windows trên GitHub.";
+                    _status.Text = msg;
+                    MessageBox.Show(this, msg, "Kiểm tra bản mới", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            }
+            catch (Exception ex)
+            {
+                // Tự kiểm tra lúc mở app mà mất mạng thì im lặng.
+                if (manual && !IsDisposed)
+                {
+                    _status.Text = "Không kiểm tra được bản mới";
+                    MessageBox.Show(this, "Không kiểm tra được bản mới: " + ex.Message, "Kiểm tra bản mới", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            finally { _checkingUpdate = false; }
+        }
+
+        void OfferUpdate(UpdateInfo u)
+        {
+            using (var f = new UpdateForm(u, CurrentVersion))
+            {
+                var r = f.ShowDialog(this);
+                if (r == DialogResult.Yes && UpdateCore.IsTrusted(u.DownloadUrl))
+                {
+                    try { System.Diagnostics.Process.Start(u.DownloadUrl); }
+                    catch (Exception ex) { MessageBox.Show(this, "Không mở được trình duyệt: " + ex.Message + "\r\n\r\n" + u.DownloadUrl, "Tải bản mới"); }
+                }
+                else if (r == DialogResult.Ignore) { ThemeManager.Settings.SkippedVersion = u.Version; ThemeManager.Settings.Save(); }
+            }
+        }
+
         void ShowSettings()
         {
             using (var f = new SettingsForm()) f.ShowDialog(this);
@@ -292,6 +361,8 @@ namespace TreSSH
         {
             base.OnShown(e);
             FixSplitters();
+            if (AutoUpdateCheck && UpdateCore.ShouldAutoCheck(ThemeManager.Settings.CheckUpdates, ThemeManager.Settings.LastUpdateCheckUtc, DateTime.UtcNow))
+                CheckForUpdates(false);
         }
 
         void FixSplitters()
