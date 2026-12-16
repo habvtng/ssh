@@ -34,6 +34,22 @@ enum NavSection: String, CaseIterable, Identifiable {
     /// Các mục công cụ (nhóm trên) và các mục quản lý (nhóm dưới) của thanh bên.
     static let tools: [NavSection] = [.terminal, .metrics, .processes, .logs, .docker, .sftp, .dual]
     static let manage: [NavSection] = [.servers, .keys]
+    /// Mục làm việc trên MỘT máy chủ đang chọn (macOS hiện cột chọn máy chủ cạnh thanh điều hướng).
+    var needsHost: Bool {
+        switch self {
+        case .terminal, .processes, .logs, .docker, .sftp: return true
+        case .metrics, .dual, .servers, .keys: return false
+        }
+    }
+}
+
+// View đang được giữ sống nhưng ẩn (Metrics) báo cho thanh công cụ biết để KHÔNG chồng nút của mình lên header.
+private struct SectionActiveKey: EnvironmentKey { static let defaultValue = true }
+extension EnvironmentValues {
+    var sectionActive: Bool {
+        get { self[SectionActiveKey.self] }
+        set { self[SectionActiveKey.self] = newValue }
+    }
 }
 
 struct RootView: View {
@@ -62,14 +78,27 @@ struct RootView: View {
 }
 
 #if os(macOS)
-// Mỗi mục là một khu riêng. Các mục đã mở được GIỮ SỐNG (ẩn đi chứ không hủy) để đổi mục không làm mất phiên terminal đang chạy.
+// Bố cục kiểu NeoServer: [thanh chức năng] | [cột chọn máy chủ] | [chi tiết chức năng của máy chủ đó].
+// Header chỉ hiện tên mục (+ nút riêng của mục đó). Chỉ GIỮ SỐNG Terminal (mỗi máy chủ một phiên) và Metrics
+// (để đổi mục không mất phiên / lịch sử); các mục còn lại dựng lại theo máy chủ đang chọn, nên không có nút nào
+// từ mục khác chồng lên header.
 struct MacRootView: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage("tressh.selectedHost") private var savedHost = ""
     @State private var selection: NavSection = .terminal
-    @State private var visited: Set<NavSection> = [.terminal]
+    @State private var hostId: UUID?
+    @State private var openedTerminals: [UUID] = []
+    @State private var metricsOpened = false
+    @State private var editingHost: Host?
+    @State private var showHostSheet = false
+    @State private var deleting: Host?
+
+    private var selectedHost: Host? { model.host(id: hostId) }
+    private func name(_ h: Host) -> String { h.label.isEmpty ? h.host : h.label }
 
     var body: some View {
         NavigationSplitView {
-            List(selection: Binding(get: { Optional(selection) }, set: { if let n = $0 { selection = n; visited.insert(n) } })) {
+            List(selection: Binding(get: { Optional(selection) }, set: { if let n = $0 { selection = n } })) {
                 Section {
                     ForEach(NavSection.tools) { s in Label(s.title, systemImage: s.icon).tag(s) }
                 }
@@ -79,30 +108,126 @@ struct MacRootView: View {
             }
             .navigationSplitViewColumnWidth(min: 160, ideal: 180, max: 240)
         } detail: {
-            ZStack {
-                ForEach(NavSection.allCases.filter { visited.contains($0) }) { s in
-                    content(s)
-                        .opacity(selection == s ? 1 : 0)
-                        .allowsHitTesting(selection == s)
-                        .zIndex(selection == s ? 1 : 0)
+            HStack(spacing: 0) {
+                if selection.needsHost {
+                    serverColumn.frame(width: 230)
+                    Divider()
+                }
+                detail
+            }
+            .navigationTitle(selection.title)
+            .navigationSubtitle(selection.needsHost ? (selectedHost.map(name) ?? "") : "")
+        }
+        .onAppear { restoreHost(); track() }
+        .onChange(of: model.hosts.map(\.id)) { _, _ in restoreHost(); track() }
+        .onChange(of: selection) { _, _ in track() }
+        .onChange(of: hostId) { _, new in if let new { savedHost = new.uuidString }; track() }
+        .sheet(isPresented: $showHostSheet) { HostEditView(host: editingHost) }
+        .confirmationDialog(deleting.map { "Xóa server \"\(name($0))\"?" } ?? "", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { h in
+            Button("Xóa", role: .destructive) { model.delete(host: h); deleting = nil }
+            Button("Hủy", role: .cancel) { deleting = nil }
+        } message: { h in Text("\(h.username)@\(h.host):\(h.port) sẽ bị xóa khỏi app cùng mật khẩu đã lưu.") }
+    }
+
+    // MARK: Trạng thái
+
+    private func restoreHost() {
+        if let id = hostId, model.hosts.contains(where: { $0.id == id }) { return }
+        if let id = UUID(uuidString: savedHost), model.hosts.contains(where: { $0.id == id }) { hostId = id; return }
+        hostId = model.hosts.first?.id
+    }
+    /// Ghi nhận mục/máy chủ đã mở để giữ sống đúng phần cần giữ.
+    private func track() {
+        if selection == .metrics { metricsOpened = true }
+        if selection == .terminal, let id = hostId, !openedTerminals.contains(id) { openedTerminals.append(id) }
+        openedTerminals.removeAll { id in !model.hosts.contains(where: { $0.id == id }) }
+    }
+
+    // MARK: Cột chọn máy chủ
+
+    private var serverColumn: some View {
+        VStack(spacing: 0) {
+            List(selection: $hostId) {
+                ForEach(model.hosts) { h in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(name(h)).fontWeight(.medium)
+                        Text("\(h.username)@\(h.host):\(h.port)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                    .contextMenu {
+                        Button { editingHost = h; showHostSheet = true } label: { Label("Sửa", systemImage: "pencil") }
+                        Button(role: .destructive) { deleting = h } label: { Label("Xóa…", systemImage: "trash") }
+                    }
                 }
             }
+            .overlay {
+                if model.hosts.isEmpty {
+                    Text("Chưa có server").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Divider()
+            HStack {
+                Button { editingHost = nil; showHostSheet = true } label: { Label("Thêm server", systemImage: "plus") }
+                    .buttonStyle(.borderless)
+                Spacer()
+            }
+            .padding(8)
         }
     }
 
-    @ViewBuilder
-    private func content(_ s: NavSection) -> some View {
-        switch s {
-        case .terminal: HostPickerList(action: .terminal, title: "Terminal")
-        case .metrics: MetricsListView()
-        case .processes: HostPickerList(action: .processes, title: "Tiến trình")
-        case .logs: HostPickerList(action: .logs, title: "Log file")
-        case .docker: DockerHostsView()
-        case .sftp: HostPickerList(action: .sftp, title: "SFTP")
+    // MARK: Vùng chi tiết
+
+    private var detail: some View {
+        ZStack {
+            // Terminal: mỗi máy chủ đã mở giữ một phiên sống, ẩn đi khi đang ở mục khác.
+            ForEach(openedTerminals, id: \.self) { id in
+                if let h = model.host(id: id) {
+                    let active = selection == .terminal && hostId == id
+                    TerminalScreenView(config: model.config(for: h), manager: model.ssh)
+                        .id(h.id)
+                        .opacity(active ? 1 : 0)
+                        .allowsHitTesting(active)
+                        .zIndex(active ? 1 : 0)
+                }
+            }
+            if metricsOpened {
+                let active = selection == .metrics
+                MetricsListView()
+                    .environment(\.sectionActive, active)
+                    .opacity(active ? 1 : 0)
+                    .allowsHitTesting(active)
+                    .zIndex(active ? 1 : 0)
+            }
+            if selection != .terminal && selection != .metrics {
+                other.background(.background).zIndex(2)
+            }
+            if selection == .terminal && selectedHost == nil { noHost.zIndex(2) }
+        }
+    }
+
+    @ViewBuilder private var other: some View {
+        switch selection {
+        case .processes: perHost { ProcessesView(host: $0) }
+        case .logs: perHost { LogTailView(host: $0) }
+        case .docker: perHost { DockerView(host: $0) }
+        case .sftp: perHost { SingleBrowser(host: $0) }
         case .dual: NavigationStack { DualPaneView() }
         case .servers: NavigationStack { ServerListView() }
         case .keys: NavigationStack { KeysView() }
+        case .terminal, .metrics: EmptyView()
         }
+    }
+
+    /// Dựng chi tiết cho máy chủ đang chọn; đổi máy chủ thì dựng lại hẳn (log/tiến trình/docker của máy cũ dừng, không để chạy ngầm).
+    @ViewBuilder private func perHost<V: View>(@ViewBuilder _ make: (Host) -> V) -> some View {
+        if let h = selectedHost {
+            NavigationStack { make(h) }.id(h.id)
+        } else { noHost }
+    }
+
+    private var noHost: some View {
+        ContentUnavailableView("Chọn một máy chủ", systemImage: "server.rack",
+                               description: Text(model.hosts.isEmpty ? "Chưa có server — bấm \"Thêm server\" ở cột bên trái." : "Chọn máy chủ ở cột bên trái."))
     }
 }
 #endif

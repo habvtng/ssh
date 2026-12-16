@@ -37,6 +37,7 @@ struct MetricsListView: View {
     @State private var settings = AlertSettings.load()
     @State private var showAlertSettings = false
     @State private var lastAlert = ""
+    @Environment(\.sectionActive) private var active
 
     var body: some View {
         NavigationStack {
@@ -63,11 +64,17 @@ struct MetricsListView: View {
                     }
                 }
             }
+            #if os(iOS)
             .navigationTitle("Metrics")
+            #endif
             .toolbar {
-                ToolbarItem { Button { showAlertSettings = true } label: { Image(systemName: settings.enabled ? "bell" : "bell.slash") } }
-                ToolbarItem { NavigationLink { KeysView() } label: { Image(systemName: "key") } }
-                ToolbarItem { NavigationLink { ServerListView() } label: { Image(systemName: "server.rack") } }
+                if active {
+                    ToolbarItem { Button { showAlertSettings = true } label: { Image(systemName: settings.enabled ? "bell" : "bell.slash") } }
+                    #if os(iOS)
+                    ToolbarItem { NavigationLink { KeysView() } label: { Image(systemName: "key") } }
+                    ToolbarItem { NavigationLink { ServerListView() } label: { Image(systemName: "server.rack") } }
+                    #endif
+                }
             }
             .sheet(isPresented: $showHostSheet) { HostEditView(host: editingHost) }
             .sheet(isPresented: $showAlertSettings) { AlertSettingsView(settings: $settings) }
