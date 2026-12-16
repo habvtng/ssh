@@ -38,6 +38,20 @@ struct DockerImage: Identifiable {
     var size: String
 }
 
+struct DockerVolume: Identifiable { var id: String { name }; var name: String; var driver: String }
+struct DockerNetwork: Identifiable { var id: String; var name: String; var driver: String
+    var isBuiltin: Bool { ["bridge", "host", "none"].contains(name) } }
+
+/// Một thao tác phá hoại đang chờ xác nhận.
+private struct PendingDocker: Identifiable {
+    let id = UUID()
+    var title: String
+    var message: String
+    var confirmLabel: String
+    var command: String
+    var okMsg: String
+}
+
 private struct LogsItem: Identifiable { let id = UUID(); let container: DockerContainer }
 
 // MARK: - Danh sách host Docker (card tổng quan), chọn host để xem container.
@@ -191,10 +205,15 @@ struct DockerView: View {
     @Environment(AppModel.self) private var model
     let host: Host
 
-    enum Section: String, CaseIterable { case containers = "Containers", images = "Images" }
+    enum Section: String, CaseIterable { case containers = "Containers", images = "Images", volumes = "Volumes", networks = "Networks" }
     @State private var section: Section = .containers
     @State private var containers: [DockerContainer] = []
     @State private var images: [DockerImage] = []
+    @State private var volumes: [DockerVolume] = []
+    @State private var networks: [DockerNetwork] = []
+    @State private var pending: PendingDocker?
+    @State private var pullPresented = false
+    @State private var pullName = ""
     @State private var loading = true
     @State private var working = false
     @State private var errMsg: String?
@@ -210,7 +229,7 @@ struct DockerView: View {
             Divider()
 
             Group {
-                if loading && containers.isEmpty && images.isEmpty {
+                if loading && containers.isEmpty && images.isEmpty && volumes.isEmpty && networks.isEmpty {
                     ProgressView("Đang đọc Docker…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let errMsg, currentEmpty {
                     ContentUnavailableView("Không đọc được Docker", systemImage: "exclamationmark.triangle",
@@ -235,8 +254,18 @@ struct DockerView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
+            if section == .images { ToolbarItem { Button { pullName = ""; pullPresented = true } label: { Label("Pull image", systemImage: "arrow.down.circle") } } }
             ToolbarItem { Button { Task { await reload() } } label: { Image(systemName: "arrow.clockwise") } }
         }
+        .confirmationDialog(pending?.title ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible, presenting: pending) { p in
+            Button(p.confirmLabel, role: .destructive) { act(p.command, p.okMsg); pending = nil }
+            Button("Không", role: .cancel) { pending = nil }
+        } message: { p in Text(p.message) }
+        .alert("Pull image", isPresented: $pullPresented) {
+            TextField("vd nginx:1.27 hoặc ghcr.io/org/app:v1", text: $pullName)
+            Button("Pull") { pull() }
+            Button("Hủy", role: .cancel) { }
+        } message: { Text("Tải image về server. Có thể mất vài phút.") }
         .navigationDestination(for: DockerContainer.self) { c in
             ContainerDetailView(host: host, container: c)
         }
@@ -245,7 +274,12 @@ struct DockerView: View {
     }
 
     private var currentEmpty: Bool {
-        section == .containers ? containers.isEmpty : images.isEmpty
+        switch section {
+        case .containers: return containers.isEmpty
+        case .images: return images.isEmpty
+        case .volumes: return volumes.isEmpty
+        case .networks: return networks.isEmpty
+        }
     }
 
     @ViewBuilder private var list: some View {
@@ -267,6 +301,40 @@ struct DockerView: View {
                 }
             }
             .refreshable { await reload() }
+        } else if section == .volumes {
+            List {
+                ForEach(volumes) { v in
+                    HStack {
+                        Image(systemName: "externaldrive").foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) { Text(v.name).lineLimit(1); Text(v.driver).font(.caption2).foregroundStyle(.secondary) }
+                        Spacer()
+                    }
+                    .contextMenu { Button(role: .destructive) { askRemoveVolume(v) } label: { Label("Xóa volume…", systemImage: "trash") } }
+                    #if os(iOS)
+                    .swipeActions(edge: .trailing) { Button(role: .destructive) { askRemoveVolume(v) } label: { Label("Xóa", systemImage: "trash") } }
+                    #endif
+                }
+                if volumes.isEmpty { Text("Không có volume.").foregroundStyle(.secondary) }
+            }
+            #if os(iOS)
+            .listStyle(.plain)
+            #endif
+            .refreshable { await reload() }
+        } else if section == .networks {
+            List {
+                ForEach(networks) { n in
+                    HStack {
+                        Image(systemName: "network").foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) { Text(n.name).lineLimit(1); Text(n.driver + (n.isBuiltin ? " · có sẵn" : "")).font(.caption2).foregroundStyle(.secondary) }
+                        Spacer()
+                    }
+                }
+                if networks.isEmpty { Text("Không có network.").foregroundStyle(.secondary) }
+            }
+            #if os(iOS)
+            .listStyle(.plain)
+            #endif
+            .refreshable { await reload() }
         } else {
             List {
                 ForEach(images) { img in imageRow(img) }
@@ -280,14 +348,64 @@ struct DockerView: View {
     }
 
     @ViewBuilder private func menu(for c: DockerContainer) -> some View {
-        if c.isRunning {
-            Button { act("docker stop \(c.id)", "✓ Đã dừng \(c.name)") } label: { Label("Dừng", systemImage: "stop.circle") }
-            Button { act("docker restart \(c.id)", "✓ Đã khởi động lại \(c.name)") } label: { Label("Khởi động lại", systemImage: "arrow.clockwise.circle") }
+        let paused = c.state.lowercased() == "paused"
+        if paused {
+            Button { simple(c, "unpause", "✓ Đã bỏ tạm dừng \(c.name)") } label: { Label("Bỏ tạm dừng", systemImage: "play.circle") }
+        } else if c.isRunning {
+            Button { askContainer(c, verb: "stop", title: "Dừng container?", confirm: "Dừng",
+                                  warning: "Docker gửi SIGTERM rồi chờ tối đa 10 giây trước khi buộc dừng. Dịch vụ trong container sẽ gián đoạn.", ok: "✓ Đã dừng \(c.name)") } label: { Label("Dừng", systemImage: "stop.circle") }
+            Button { askContainer(c, verb: "restart", title: "Khởi động lại container?", confirm: "Khởi động lại",
+                                  warning: "Dịch vụ trong container sẽ gián đoạn trong lúc khởi động lại.", ok: "✓ Đã khởi động lại \(c.name)") } label: { Label("Khởi động lại", systemImage: "arrow.clockwise.circle") }
+            Button { simple(c, "pause", "✓ Đã tạm dừng \(c.name)") } label: { Label("Tạm dừng", systemImage: "pause.circle") }
         } else {
-            Button { act("docker start \(c.id)", "✓ Đã chạy \(c.name)") } label: { Label("Chạy", systemImage: "play.circle") }
+            Button { simple(c, "start", "✓ Đã chạy \(c.name)") } label: { Label("Chạy", systemImage: "play.circle") }
         }
         Button { logs = LogsItem(container: c) } label: { Label("Xem log", systemImage: "doc.plaintext") }
-        Button(role: .destructive) { act("docker rm -f \(c.id)", "✓ Đã xóa \(c.name)") } label: { Label("Xóa", systemImage: "trash") }
+        Button(role: .destructive) { askRemove(c) } label: { Label("Xóa…", systemImage: "trash") }
+    }
+
+    private var serverName: String { host.label.isEmpty ? host.host : host.label }
+
+    /// Thao tác nhẹ (chạy / tạm dừng / bỏ tạm dừng): không cần xác nhận, nhưng vẫn kiểm tra ID trước khi vào lệnh shell.
+    private func simple(_ c: DockerContainer, _ verb: String, _ ok: String) {
+        guard DockerSafety.isContainerId(c.id) else { notice = "ID container không hợp lệ — từ chối."; return }
+        act("docker \(verb) \(c.id)", ok)
+    }
+
+    private func askContainer(_ c: DockerContainer, verb: String, title: String, confirm: String, warning: String, ok: String) {
+        guard DockerSafety.isContainerId(c.id) else { notice = "ID container không hợp lệ — từ chối."; return }
+        pending = PendingDocker(title: title, message: DockerSafety.confirmText(server: serverName, names: [c.name], warning: warning),
+                                confirmLabel: confirm, command: "docker \(verb) \(c.id)", okMsg: ok)
+    }
+
+    /// Xóa container: container đang chạy chỉ xóa được khi buộc (-f); container đã dừng xóa thường (không -f).
+    private func askRemove(_ c: DockerContainer) {
+        guard DockerSafety.isContainerId(c.id) else { notice = "ID container không hợp lệ — từ chối."; return }
+        let running = c.isRunning || c.state.lowercased() == "paused"
+        pending = PendingDocker(title: running ? "BUỘC xóa container đang chạy?" : "Xóa container?",
+                                message: DockerSafety.confirmText(server: serverName, names: [c.name],
+                                    warning: running ? "Container đang chạy sẽ bị dừng đột ngột (-f), có thể mất dữ liệu chưa ghi. Không khôi phục được." : "Container bị xóa không khôi phục được. Volume gắn vào vẫn được giữ lại."),
+                                confirmLabel: running ? "Buộc xóa" : "Xóa", command: running ? "docker rm -f \(c.id)" : "docker rm \(c.id)", okMsg: "✓ Đã xóa \(c.name)")
+    }
+
+    private func askRemoveImage(_ img: DockerImage) {
+        guard DockerSafety.isImageId(img.id) else { notice = "ID image không hợp lệ — từ chối."; return }
+        pending = PendingDocker(title: "Xóa image?", message: DockerSafety.confirmText(server: serverName, names: [img.repoTag],
+                                    warning: "Image đang được container dùng sẽ không xóa được. Nếu image còn tag khác thì Docker từ chối (không dùng -f)."),
+                                confirmLabel: "Xóa", command: "docker rmi \(img.id)", okMsg: "✓ Đã xóa image")
+    }
+
+    private func askRemoveVolume(_ v: DockerVolume) {
+        guard DockerSafety.isVolumeName(v.name) else { notice = "Tên volume không hợp lệ — từ chối."; return }
+        pending = PendingDocker(title: "XÓA VĨNH VIỄN volume?", message: DockerSafety.confirmText(server: serverName, names: [v.name],
+                                    warning: "⚠ Toàn bộ DỮ LIỆU trong volume sẽ MẤT và KHÔNG khôi phục được (database, file upload…). Volume đang được container gắn sẽ không xóa được."),
+                                confirmLabel: "Xóa volume", command: "docker volume rm \(v.name)", okMsg: "✓ Đã xóa volume \(v.name)")
+    }
+
+    private func pull() {
+        let n = pullName.trimmingCharacters(in: .whitespaces)
+        guard DockerSafety.isImageRef(n) else { notice = "Tên image không hợp lệ (chỉ chữ, số và . _ - / : @)."; return }
+        act("docker pull \(n)", "✓ Đã pull \(n)")
     }
 
     @ViewBuilder private func imageRow(_ img: DockerImage) -> some View {
@@ -300,10 +418,10 @@ struct DockerView: View {
             Spacer()
         }
         .contextMenu {
-            Button(role: .destructive) { act("docker rmi \(img.id)", "✓ Đã xóa image") } label: { Label("Xóa image", systemImage: "trash") }
+            Button(role: .destructive) { askRemoveImage(img) } label: { Label("Xóa image…", systemImage: "trash") }
         }
         .swipeActions(edge: .trailing) {
-            Button(role: .destructive) { act("docker rmi \(img.id)", "✓ Đã xóa image") } label: { Label("Xóa", systemImage: "trash") }
+            Button(role: .destructive) { askRemoveImage(img) } label: { Label("Xóa", systemImage: "trash") }
         }
     }
 
@@ -347,6 +465,24 @@ struct DockerView: View {
                         }
                     }
                     containers = list; errMsg = nil
+                }
+            } else if section == .volumes {
+                let out = try await dockerRun("docker volume ls --format '{{.Name}}|{{.Driver}}'")
+                if isDockerError(out) { errMsg = out.trimmingCharacters(in: .whitespacesAndNewlines); volumes = [] }
+                else {
+                    volumes = out.split(separator: "\n").compactMap { l in
+                        let p = l.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                        return p.count >= 2 && !p[0].isEmpty ? DockerVolume(name: p[0], driver: p[1]) : nil
+                    }; errMsg = nil
+                }
+            } else if section == .networks {
+                let out = try await dockerRun("docker network ls --format '{{.ID}}|{{.Name}}|{{.Driver}}'")
+                if isDockerError(out) { errMsg = out.trimmingCharacters(in: .whitespacesAndNewlines); networks = [] }
+                else {
+                    networks = out.split(separator: "\n").compactMap { l in
+                        let p = l.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                        return p.count >= 3 && !p[0].isEmpty ? DockerNetwork(id: p[0], name: p[1], driver: p[2]) : nil
+                    }; errMsg = nil
                 }
             } else {
                 let out = try await dockerRun("docker images --format '{{.ID}}|{{.Repository}}:{{.Tag}}|{{.Size}}'")
@@ -510,6 +646,41 @@ struct ContainerDetailView: View {
     @State private var loading = true
     @State private var working = false
     @State private var notice = ""
+    @State private var confirm: String?      // "stop" | "restart" | "remove" đang chờ xác nhận
+
+    private var idOK: Bool { DockerSafety.isContainerId(container.id) }
+    private var serverName: String { host.label.isEmpty ? host.host : host.label }
+
+    private var confirmTitle: String {
+        switch confirm { case "stop": return "Dừng container?"; case "restart": return "Khởi động lại container?"; default: return container.isRunning ? "BUỘC xóa container đang chạy?" : "Xóa container?" }
+    }
+    private var confirmMessage: String {
+        let w: String
+        switch confirm {
+        case "stop": w = "Docker gửi SIGTERM rồi chờ tối đa 10 giây trước khi buộc dừng. Dịch vụ trong container sẽ gián đoạn."
+        case "restart": w = "Dịch vụ trong container sẽ gián đoạn trong lúc khởi động lại."
+        default: w = container.isRunning ? "Container đang chạy sẽ bị dừng đột ngột (-f), có thể mất dữ liệu chưa ghi. Không khôi phục được." : "Container bị xóa không khôi phục được. Volume gắn vào vẫn được giữ lại."
+        }
+        return DockerSafety.confirmText(server: serverName, names: [container.name], warning: w)
+    }
+
+    private func runConfirmed() {
+        let c = confirm; confirm = nil
+        guard idOK else { notice = "ID container không hợp lệ — từ chối."; return }
+        switch c {
+        case "stop": act("docker stop \(container.id)", "✓ Đã dừng")
+        case "restart": act("docker restart \(container.id)", "✓ Đã khởi động lại")
+        case "remove":
+            Task {
+                working = true; notice = "đang xóa…"
+                // Container đã dừng: xóa thường. Đang chạy: buộc (-f) — đã được nêu rõ trong hộp xác nhận.
+                let out = (try? await dockerRun(container.isRunning ? "docker rm -f \(container.id)" : "docker rm \(container.id)")) ?? ""
+                working = false
+                if out.lowercased().contains("error") { notice = "Lỗi: " + out.trimmingCharacters(in: .whitespacesAndNewlines) } else { dismiss() }
+            }
+        default: break
+        }
+    }
 
     var body: some View {
         Form {
@@ -527,21 +698,17 @@ struct ContainerDetailView: View {
 
             Section("Option") {
                 actionRow("Start", "play.circle.fill", .green) {
+                    guard idOK else { notice = "ID container không hợp lệ — từ chối."; return }
                     act("docker start \(container.id)", "✓ Đã chạy")
                 }
-                actionRow("Stop", "stop.circle.fill", .gray) {
-                    act("docker stop \(container.id)", "✓ Đã dừng")
+                actionRow("Pause / Unpause", "pause.circle.fill", .orange) {
+                    guard idOK else { notice = "ID container không hợp lệ — từ chối."; return }
+                    act(container.state.lowercased() == "paused" ? "docker unpause \(container.id)" : "docker pause \(container.id)", "✓ Xong")
                 }
-                actionRow("Restart", "arrow.triangle.2.circlepath.circle.fill", .red) {
-                    act("docker restart \(container.id)", "✓ Đã khởi động lại")
-                }
+                actionRow("Stop", "stop.circle.fill", .gray) { confirm = "stop" }
+                actionRow("Restart", "arrow.triangle.2.circlepath.circle.fill", .red) { confirm = "restart" }
                 Button {
-                    Task {
-                        working = true; notice = "đang xóa…"
-                        _ = try? await dockerRun("docker rm -f \(container.id)")
-                        working = false
-                        dismiss()
-                    }
+                    confirm = "remove"
                 } label: {
                     Label {
                         Text("Remove").foregroundStyle(.red)
@@ -576,6 +743,10 @@ struct ContainerDetailView: View {
                 }
             }
         }
+        .confirmationDialog(confirmTitle, isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
+            Button(confirm == "remove" ? (container.isRunning ? "Buộc xóa" : "Xóa") : (confirm == "stop" ? "Dừng" : "Khởi động lại"), role: .destructive) { runConfirmed() }
+            Button("Không", role: .cancel) { confirm = nil }
+        } message: { Text(confirmMessage) }
         .formStyle(.grouped)
         .navigationTitle("Container Detail")
         #if os(iOS)
