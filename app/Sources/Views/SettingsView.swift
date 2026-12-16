@@ -130,6 +130,21 @@ struct SettingsView: View {
                 }
                 Text("Dùng cho JSON, YAML, .env, INI, TOML. Mỗi bảng có phiên bản riêng cho nền sáng và nền tối.").font(.caption).foregroundStyle(.secondary)
             }
+
+            #if os(macOS)
+            Section("Cập nhật") {
+                LabeledContent("Phiên bản đang dùng", value: model.updates.currentVersion)
+                Toggle("Tự kiểm tra bản mới (mỗi ngày một lần)", isOn: Binding(get: { model.updates.autoCheck }, set: { model.updates.setAutoCheck($0) }))
+                HStack {
+                    Button("Kiểm tra ngay") { Task { await model.updates.check(manual: true) } }
+                        .disabled(model.updates.checking)
+                    if model.updates.checking { ProgressView().controlSize(.small) }
+                    Text(model.updates.status).font(.caption).foregroundStyle(.secondary)
+                }
+                Text("Hỏi GitHub (api.github.com) danh sách bản phát hành; không gửi thông tin máy chủ hay tài khoản. App chỉ mở link tải, không tự cài.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            #endif
         }
         .formStyle(.grouped)
         .navigationTitle("Cài đặt")

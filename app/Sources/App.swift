@@ -8,10 +8,17 @@ struct Tre360SSHApp: App {
     private var mainWindow: some Scene {
         #if os(macOS)
         WindowGroup {
-            RootView().environment(model)
+            RootView()
+                .modifier(UpdatePrompts())
+                .environment(model)
                 .preferredColorScheme(model.appearance.colorScheme)
         }
         .defaultSize(width: 1100, height: 720)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Kiểm tra bản mới…") { Task { await model.updates.check(manual: true) } }
+            }
+        }
         #else
         WindowGroup {
             RootView().environment(model)

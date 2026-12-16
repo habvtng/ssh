@@ -10,6 +10,7 @@ final class AppModel {
     var keys: [SSHKey] = []
     let ssh = SSHManager()
     let terminals = TerminalStore()
+    let updates = UpdateChecker()
 
     // Giao diện (lưu UserDefaults; @AppStorage trong view đọc cùng khóa nên tự cập nhật).
     private(set) var appearance: AppearanceMode = .system

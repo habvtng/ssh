@@ -14,7 +14,10 @@
 		1FE1140FB840170B525AEAB4 /* DockerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 128FB8EDDF97C11DEB9BDF67 /* DockerView.swift */; };
 		2851C4A32B7A23CD39C915CD /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81F1EC4EFCE612410BACCF90 /* RootView.swift */; };
 		3D35A5A25E909D2C5131359D /* ConfigFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4963EB2988748395B1985E44 /* ConfigFile.swift */; };
+		3FB07CEB6C95D943ABAF09FC /* UpdateViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F36BB7EBDBA3CC707876940 /* UpdateViews.swift */; };
 		401B9F8A9D3B338B8C9E0E27 /* ProcessCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D75B6172C981CD329830DA0C /* ProcessCore.swift */; };
+		4037F69EAA1EB17D7A7D044D /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = E14B11D0AB60678C2170BF0F /* UpdateChecker.swift */; };
+		464B36933387ACE798E7C493 /* UpdateCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0169DD7AF811285F8DEF144 /* UpdateCore.swift */; };
 		4A95AAFEEA6F5D637B275339 /* MetricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAB1D30C58618DB7E264F5AE /* MetricsView.swift */; };
 		4AEB0A1C8DCC344F5058DF4A /* ConfigEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE858A2CB87D13969C065830 /* ConfigEditorView.swift */; };
 		4BD2A25B0E265EB7785C5342 /* TerminalSessions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CC76A6E476360232DBE2640 /* TerminalSessions.swift */; };
@@ -56,6 +59,7 @@
 		61CB217295EFB8DE4BEEC82F /* KeyImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyImport.swift; sourceTree = "<group>"; };
 		626AF1BB66B256590E0EF11C /* SSHTerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTerminalView.swift; sourceTree = "<group>"; };
 		696146EBEC757F77A454133F /* ServerListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerListView.swift; sourceTree = "<group>"; };
+		6F36BB7EBDBA3CC707876940 /* UpdateViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateViews.swift; sourceTree = "<group>"; };
 		774FCD92F4D6C80879098B44 /* KeysView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeysView.swift; sourceTree = "<group>"; };
 		81F1EC4EFCE612410BACCF90 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		91FBD6C7F2BF325FA03A7613 /* DockerSafety.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockerSafety.swift; sourceTree = "<group>"; };
@@ -69,6 +73,8 @@
 		D5351F05E689A4CB87C031D4 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		D6BBB20C61C656A14414B688 /* LogCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogCore.swift; sourceTree = "<group>"; };
 		D75B6172C981CD329830DA0C /* ProcessCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessCore.swift; sourceTree = "<group>"; };
+		E0169DD7AF811285F8DEF144 /* UpdateCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateCore.swift; sourceTree = "<group>"; };
+		E14B11D0AB60678C2170BF0F /* UpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateChecker.swift; sourceTree = "<group>"; };
 		F336CFAE39803A543D77AF20 /* ProcessesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessesView.swift; sourceTree = "<group>"; };
 		F4DF2859DA3DF1D1DC9A622A /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
 		F642405F497293A96F823B14 /* CodeEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeEditor.swift; sourceTree = "<group>"; };
@@ -104,6 +110,8 @@
 				D5351F05E689A4CB87C031D4 /* Models.swift */,
 				D75B6172C981CD329830DA0C /* ProcessCore.swift */,
 				A1F393F60C891AC13E367449 /* Themes.swift */,
+				E14B11D0AB60678C2170BF0F /* UpdateChecker.swift */,
+				E0169DD7AF811285F8DEF144 /* UpdateCore.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -172,6 +180,7 @@
 				696146EBEC757F77A454133F /* ServerListView.swift */,
 				9FA51E734E8F96E61799F14D /* SettingsView.swift */,
 				B37AC5BE490F3734E88CB493 /* TerminalTabs.swift */,
+				6F36BB7EBDBA3CC707876940 /* UpdateViews.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -284,6 +293,9 @@
 				4BD2A25B0E265EB7785C5342 /* TerminalSessions.swift in Sources */,
 				5F12D6003091EF166A3C71BE /* TerminalTabs.swift in Sources */,
 				CD6153B391903D15AD93EE25 /* Themes.swift in Sources */,
+				4037F69EAA1EB17D7A7D044D /* UpdateChecker.swift in Sources */,
+				464B36933387ACE798E7C493 /* UpdateCore.swift in Sources */,
+				3FB07CEB6C95D943ABAF09FC /* UpdateViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -306,7 +318,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 26.12.0;
 				PRODUCT_BUNDLE_IDENTIFIER = vn.tre360.ssh;
 				PRODUCT_NAME = "Tre SSH";
 				SDKROOT = auto;
@@ -336,7 +348,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 26.12.0;
 				PRODUCT_BUNDLE_IDENTIFIER = vn.tre360.ssh;
 				PRODUCT_NAME = "Tre SSH";
 				SDKROOT = auto;

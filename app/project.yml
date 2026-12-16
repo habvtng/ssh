@@ -28,6 +28,8 @@ targets:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: "Tre SSH"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSApplicationCategoryType: "public.app-category.developer-tools"
         NSHumanReadableCopyright: "tre360.vn"
         ITSAppUsesNonExemptEncryption: false
@@ -44,7 +46,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: vn.tre360.ssh
         PRODUCT_NAME: Tre SSH
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        MARKETING_VERSION: "1.0"
+        MARKETING_VERSION: "26.12.0"
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_VERSION: "5.0"
