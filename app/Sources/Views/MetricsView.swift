@@ -38,9 +38,13 @@ struct MetricsListView: View {
     @State private var showAlertSettings = false
     @State private var lastAlert = ""
     @Environment(\.sectionActive) private var active
+    @Environment(\.wideLayout) private var wide
 
     var body: some View {
-        NavigationStack {
+        if wide { content } else { NavigationStack { content } }
+    }
+
+    private var content: some View {
             Group {
                 if model.hosts.isEmpty {
                     ContentUnavailableView("Chưa có host", systemImage: "server.rack",
@@ -71,8 +75,10 @@ struct MetricsListView: View {
                 if active {
                     ToolbarItem { Button { showAlertSettings = true } label: { Image(systemName: settings.enabled ? "bell" : "bell.slash") } }
                     #if os(iOS)
-                    ToolbarItem { NavigationLink { KeysView() } label: { Image(systemName: "key") } }
-                    ToolbarItem { NavigationLink { ServerListView() } label: { Image(systemName: "server.rack") } }
+                    if !wide {
+                        ToolbarItem { NavigationLink { KeysView() } label: { Image(systemName: "key") } }
+                        ToolbarItem { NavigationLink { ServerListView() } label: { Image(systemName: "server.rack") } }
+                    }
                     #endif
                 }
             }
@@ -83,7 +89,6 @@ struct MetricsListView: View {
                 if !lastAlert.isEmpty { Text(lastAlert).font(.caption).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(.ultraThinMaterial) }
             }
             .task { engine.settings = settings; await autoRefresh() }
-        }
     }
 
     private func autoRefresh() async {

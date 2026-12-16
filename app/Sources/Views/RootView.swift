@@ -45,7 +45,13 @@ enum NavSection: String, CaseIterable, Identifiable {
 
 // View đang được giữ sống nhưng ẩn (Metrics) báo cho thanh công cụ biết để KHÔNG chồng nút của mình lên header.
 private struct SectionActiveKey: EnvironmentKey { static let defaultValue = true }
+// Bố cục rộng (macOS, iPad): Server/Khóa đã nằm ở thanh bên nên view con không tự thêm icon điều hướng / NavigationStack lồng.
+private struct WideLayoutKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
+    var wideLayout: Bool {
+        get { self[WideLayoutKey.self] }
+        set { self[WideLayoutKey.self] = newValue }
+    }
     var sectionActive: Bool {
         get { self[SectionActiveKey.self] }
         set { self[SectionActiveKey.self] = newValue }
@@ -53,36 +59,44 @@ extension EnvironmentValues {
 }
 
 struct RootView: View {
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
+
     var body: some View {
         #if os(macOS)
-        MacRootView()
+        WideRootView()
         #else
-        TabView {
-            MetricsListView()
-                .tabItem { Label("Metrics", systemImage: NavSection.metrics.icon) }
-            HostPickerList(action: .terminal, title: "Terminal")
-                .tabItem { Label("Terminal", systemImage: NavSection.terminal.icon) }
-            HostPickerList(action: .sftp, title: "SFTP")
-                .tabItem { Label("SFTP", systemImage: NavSection.sftp.icon) }
-            DockerHostsView()
-                .tabItem { Label("Docker", systemImage: NavSection.docker.icon) }
-            HostPickerList(action: .processes, title: "Tiến trình")
-                .tabItem { Label("Tiến trình", systemImage: NavSection.processes.icon) }
-            HostPickerList(action: .logs, title: "Log file")
-                .tabItem { Label("Log", systemImage: NavSection.logs.icon) }
-            NavigationStack { DualPaneView() }
-                .tabItem { Label("2 Server", systemImage: NavSection.dual.icon) }
+        // iPad (cửa sổ đủ rộng) dùng bố cục 3 cột như macOS; iPhone / Split View hẹp giữ thanh tab dưới.
+        if sizeClass == .regular {
+            WideRootView()
+        } else {
+            TabView {
+                MetricsListView()
+                    .tabItem { Label("Metrics", systemImage: NavSection.metrics.icon) }
+                HostPickerList(action: .terminal, title: "Terminal")
+                    .tabItem { Label("Terminal", systemImage: NavSection.terminal.icon) }
+                HostPickerList(action: .sftp, title: "SFTP")
+                    .tabItem { Label("SFTP", systemImage: NavSection.sftp.icon) }
+                DockerHostsView()
+                    .tabItem { Label("Docker", systemImage: NavSection.docker.icon) }
+                HostPickerList(action: .processes, title: "Tiến trình")
+                    .tabItem { Label("Tiến trình", systemImage: NavSection.processes.icon) }
+                HostPickerList(action: .logs, title: "Log file")
+                    .tabItem { Label("Log", systemImage: NavSection.logs.icon) }
+                NavigationStack { DualPaneView() }
+                    .tabItem { Label("2 Server", systemImage: NavSection.dual.icon) }
+            }
         }
         #endif
     }
 }
 
-#if os(macOS)
 // Bố cục kiểu NeoServer: [thanh chức năng] | [cột chọn máy chủ] | [chi tiết chức năng của máy chủ đó].
 // Header chỉ hiện tên mục (+ nút riêng của mục đó). Chỉ GIỮ SỐNG Terminal (mỗi máy chủ một phiên) và Metrics
 // (để đổi mục không mất phiên / lịch sử); các mục còn lại dựng lại theo máy chủ đang chọn, nên không có nút nào
 // từ mục khác chồng lên header.
-struct MacRootView: View {
+struct WideRootView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("tressh.selectedHost") private var savedHost = ""
     @State private var selection: NavSection = .terminal
@@ -115,9 +129,15 @@ struct MacRootView: View {
                 }
                 detail
             }
+            #if os(macOS)
             .navigationTitle(selection.title)
             .navigationSubtitle(selection.needsHost ? (selectedHost.map(name) ?? "") : "")
+            #else
+            .navigationTitle(selection.needsHost ? selection.title + (selectedHost.map { " — " + name($0) } ?? "") : selection.title)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
         }
+        .environment(\.wideLayout, true)
         .onAppear { restoreHost(); track() }
         .onChange(of: model.hosts.map(\.id)) { _, _ in restoreHost(); track() }
         .onChange(of: selection) { _, _ in track() }
@@ -147,19 +167,26 @@ struct MacRootView: View {
 
     private var serverColumn: some View {
         VStack(spacing: 0) {
-            List(selection: $hostId) {
+            List {
                 ForEach(model.hosts) { h in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(name(h)).fontWeight(.medium)
-                        Text("\(h.username)@\(h.host):\(h.port)").font(.caption).foregroundStyle(.secondary)
+                    Button { hostId = h.id } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(name(h)).fontWeight(.medium)
+                            Text("\(h.username)@\(h.host):\(h.port)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.vertical, 2)
+                    .buttonStyle(.plain)
+                    .listRowBackground(hostId == h.id ? Color.accentColor.opacity(0.22) : Color.clear)
                     .contextMenu {
                         Button { editingHost = h; showHostSheet = true } label: { Label("Sửa", systemImage: "pencil") }
                         Button(role: .destructive) { deleting = h } label: { Label("Xóa…", systemImage: "trash") }
                     }
                 }
             }
+            .listStyle(.plain)
             .overlay {
                 if model.hosts.isEmpty {
                     Text("Chưa có server").font(.caption).foregroundStyle(.secondary)
@@ -211,9 +238,9 @@ struct MacRootView: View {
         case .logs: perHost { LogTailView(host: $0) }
         case .docker: perHost { DockerView(host: $0) }
         case .sftp: perHost { SingleBrowser(host: $0) }
-        case .dual: NavigationStack { DualPaneView() }
-        case .servers: NavigationStack { ServerListView() }
-        case .keys: NavigationStack { KeysView() }
+        case .dual: stacked { DualPaneView() }
+        case .servers: stacked { ServerListView() }
+        case .keys: stacked { KeysView() }
         case .terminal, .metrics: EmptyView()
         }
     }
@@ -221,8 +248,18 @@ struct MacRootView: View {
     /// Dựng chi tiết cho máy chủ đang chọn; đổi máy chủ thì dựng lại hẳn (log/tiến trình/docker của máy cũ dừng, không để chạy ngầm).
     @ViewBuilder private func perHost<V: View>(@ViewBuilder _ make: (Host) -> V) -> some View {
         if let h = selectedHost {
-            NavigationStack { make(h) }.id(h.id)
+            stacked { make(h) }.id(h.id)
         } else { noHost }
+    }
+
+    /// macOS cần NavigationStack riêng để đẩy màn con (vd chi tiết container); iPad thì cột detail của NavigationSplitView đã là stack,
+    /// lồng thêm một cái sẽ ra hai thanh điều hướng.
+    @ViewBuilder private func stacked<V: View>(@ViewBuilder _ content: () -> V) -> some View {
+        #if os(macOS)
+        NavigationStack { content() }
+        #else
+        content()
+        #endif
     }
 
     private var noHost: some View {
@@ -230,7 +267,6 @@ struct MacRootView: View {
                                description: Text(model.hosts.isEmpty ? "Chưa có server — bấm \"Thêm server\" ở cột bên trái." : "Chọn máy chủ ở cột bên trái."))
     }
 }
-#endif
 
 enum HostAction { case terminal, sftp, docker, processes, logs }
 
