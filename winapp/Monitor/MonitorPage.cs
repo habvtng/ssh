@@ -30,6 +30,7 @@ namespace TreSSH.Monitor
         readonly ListView _log = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable };
         readonly Label _alertInfo = new Label { AutoSize = true, Padding = new Padding(14, 6, 0, 0), ForeColor = SystemColors.GrayText };
         const int MaxLog = 300;
+        int _intervalSec = 3;
         bool _disposed;
 
         /// Có cảnh báo mới (hoặc đã ổn) — cửa sổ chính dùng để hiện thông báo ở khay hệ thống.
@@ -54,7 +55,12 @@ namespace TreSSH.Monitor
             var cbo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 90 };
             foreach (var s in Intervals) cbo.Items.Add(s + " giây");
             cbo.SelectedIndex = 1;
-            cbo.SelectedIndexChanged += (s, e) => { _timer.Interval = Intervals[cbo.SelectedIndex] * 1000; };
+            cbo.SelectedIndexChanged += (s, e) =>
+            {
+                _intervalSec = Intervals[cbo.SelectedIndex];
+                _timer.Interval = _intervalSec * 1000;
+                foreach (var en in _entries.Values) en.Card.IntervalSec = _intervalSec;   // đổi cửa sổ biểu đồ + ngưỡng "đứt quãng"
+            };
             var now = new Button { Text = "Đo ngay", AutoSize = true };
             now.Click += (s, e) => PollAll();
             bar.Controls.Add(new Label { Text = "Làm mới mỗi:", AutoSize = true, Padding = new Padding(0, 6, 4, 0) });
@@ -125,7 +131,7 @@ namespace TreSSH.Monitor
 
         void Add(HostInfo h, string sig)
         {
-            var e = new Entry { Host = h, Signature = sig, Card = new MetricCard(h.Display + "   " + h.Username + "@" + h.Host) };
+            var e = new Entry { Host = h, Signature = sig, Card = new MetricCard(h.Display + "   " + h.Username + "@" + h.Host) { IntervalSec = _intervalSec } };
             try { e.Poller = new MetricsPoller(SshAuth.Build(h)); }
             catch (Exception ex) { e.Card.Apply(new HostMetric { Error = ex.Message }); }   // vd file key bị mất
             e.Card.DoubleClick += (a, b) => { var handler = ProcessesRequested; if (handler != null) handler(h); };

@@ -34,9 +34,18 @@ bracketed paste, đổi cỡ cửa sổ báo tới server). Gõ tiếng Việt q
 ### Giám sát CPU / RAM / mạng / đĩa I/O
 
 Bấm **Giám sát** ở thanh bên (hoặc *Server → Giám sát CPU / RAM*) → tab 📊 hiện một **thẻ cho mỗi server**:
-thanh CPU (kèm số lõi), thanh RAM (đã dùng / tổng), biểu đồ CPU ~3 phút gần nhất, **tốc độ mạng ↓ nhận / ↑ gửi**,
-**tốc độ đĩa đọc / ghi** (byte/giây), và dòng chi tiết
+thanh CPU (kèm số lõi), thanh RAM (đã dùng / tổng), **tốc độ mạng ↓ nhận / ↑ gửi**, **tốc độ đĩa đọc / ghi** (byte/giây),
+và dòng chi tiết
 (tải, thời gian chạy, % đĩa gốc, nhiệt độ nếu có). Màu theo mức: xanh < 70%, cam < 90%, đỏ còn lại.
+**Biểu đồ lịch sử** cho CPU, mạng (↓ xanh dương, ↑ tím) và đĩa (đọc xanh ngọc, ghi cam), **chung một trục thời gian**:
+
+- Cửa sổ tự co theo chu kỳ làm mới: 2–3s → 3 phút · 5s → 5 phút · 10s → 10 phút · 30s → 30 phút (luôn ~60 mẫu).
+- **Rê chuột vào một biểu đồ** → con trỏ dọc xuất hiện ở cả ba biểu đồ cùng thời điểm kèm số chính xác (`12:03:41  ↓1.2M/s ↑340K/s`).
+- **Server mất kết nối thì biểu đồ ĐỨT** ở khoảng đó (không nối liền, vì nối liền là vẽ ra số liệu không hề tồn tại).
+- Thang trục Y tự co giãn theo bậc "đẹp" (… 500K · 1.0M · 2.0M · 5.0M …) và có **sàn** (mạng 10K/s, đĩa 100K/s): lưu lượng
+  nhiễu như 84 B/s của chính phiên SSH đang đo không bị phóng đại thành đầy biểu đồ. Nhãn thang ghi ở góc (`tối đa 2.0M/s`).
+- Lịch sử chỉ nằm trong bộ nhớ (tối đa 1 giờ / 2000 mẫu mỗi server) — đóng tab Giám sát là mất.
+
 Chu kỳ làm mới chọn 2 / 3 / 5 / 10 / 30 giây; mỗi server giữ **một kết nối SSH** dùng lại mọi lần đo,
 mất kết nối thì thẻ báo lỗi (giữ số cũ) và tự nối lại ở lần đo sau.
 
@@ -135,7 +144,7 @@ dotnet build -c Release        # → bin/Release/net45/TreSSH.exe
 ### Kiểm thử
 
 ```bash
-# 163 ca: parser terminal + số đo + bộ máy cảnh báo (đồng hồ giả lập) + tiến trình/kill (chạy được trên macOS/Linux, không cần server)
+# 203 ca: parser terminal + số đo + cảnh báo (đồng hồ giả lập) + tiến trình/kill + lịch sử biểu đồ (chạy được trên macOS/Linux, không cần server)
 dotnet run --project winapp.tests
 
 # 55 ca tích hợp với sshd THẬT: terminal (lệnh, màu, tiếng Việt, đổi cỡ cửa sổ, exit) + SFTP + copy 4 chiều + đo CPU/RAM/mạng/đĩa + cảnh báo + liệt kê/dừng tiến trình thật
@@ -175,6 +184,9 @@ CI: [`.github/workflows/windows-csharp.yml`](../.github/workflows/windows-csharp
   `printf "%.0f"` vì `mawk 1.3.3` (Ubuntu 18.04) in số ≥ 2³¹ ra dạng khoa học. Đã chạy script trên busybox awk,
   mawk 1.3.3 và 1.3.4. Số đọc bằng `InvariantCulture` (Windows tiếng Việt dùng dấu phẩy thập phân). Script ghép bằng
   `"\n"` tường minh, không dùng chuỗi nguyên văn nhiều dòng (checkout CRLF trên Windows sẽ làm hỏng script).
+- **Biểu đồ** (`Monitor/MetricHistory.cs` thuần logic + vẽ trong `MetricCard`): X là THỜI GIAN thực của từng mẫu chứ không
+  phải số thứ tự → đổi chu kỳ giữa chừng trục vẫn đúng. Đoạn đứt = ô NaN hoặc hai mẫu cách nhau > 2,5 × chu kỳ + 1s
+  (`IsGap`). Thang dùng bậc nhị phân (1/2/5 × 1024ᵏ) để nhãn khớp `MetricFormat.Bytes` (không ra "1.9M/s").
 - **Tiến trình** (`Monitor/ProcessInfo.cs`, `ProcessClient.cs`, `ProcessPage.cs`): CPU% lấy từ chênh lệch `utime+stime`
   của `/proc/PID/stat` giữa 2 mẫu cách ~0,5s (KHÔNG dùng cột `%CPU` của `ps` — đó là trung bình từ lúc khởi động, không
   khớp `top`). `/proc/PID/stat` có `comm` chứa dấu cách/ngoặc nên tách theo dấu `)` **cuối cùng**. Tên + dòng lệnh +
@@ -187,7 +199,7 @@ CI: [`.github/workflows/windows-csharp.yml`](../.github/workflows/windows-csharp
   với "nối được nhưng không có /proc". Hằng số `HysteresisPct = 3`, `MinOfflineFailures = 2`. Icon khay phải gỡ ở
   `OnFormClosing` (`Visible = false; Dispose()`), nếu không nó nằm lại ở khay đến khi rê chuột qua.
 - **Giới hạn terminal hiện tại:** chưa có chuột cho vim/tmux (mouse reporting), chưa vẽ ký tự rộng 2 ô (CJK/emoji),
-  chưa chia pane, chưa có theme tùy chỉnh. **Giám sát** chưa chạy nền khi đóng tab (xem mục Cảnh báo), chưa cảnh báo theo mạng/đĩa I/O, và chưa vẽ biểu đồ lịch sử cho mạng/đĩa (chỉ CPU).
+  chưa chia pane, chưa có theme tùy chỉnh. **Giám sát** chưa chạy nền khi đóng tab (xem mục Cảnh báo), chưa cảnh báo theo mạng/đĩa I/O, và lịch sử biểu đồ không được lưu lại giữa các lần mở app.
 - **Lỗ hổng đã biết của SSH.NET 2020.0.2:** GHSA-mggc-4xg6-vcxf và GHSA-q939-rpr3-3284 — cả hai nằm ở `ScpClient`.
   App chỉ dùng `SftpClient` + `ShellStream` nên không bị ảnh hưởng. **Đừng thêm `ScpClient`** nếu chưa nâng
   SSH.NET lên ≥ 2026.0.0 (bản đó không còn target net45 → phải bỏ ràng buộc chạy trên Windows 8/Server 2012).

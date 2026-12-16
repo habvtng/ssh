@@ -18,6 +18,9 @@ namespace TreSSH
             // CI gọi `TreSSH.exe --selftest`: kiểm tra DLL nhúng nạp được, khỏi cần mở cửa sổ.
             if (args.Length > 0 && args[0] == "--selftest") return SelfTest();
 
+            // CI gọi `TreSSH.exe --render-preview <thư mục>`: xuất ảnh PNG của các giao diện thật để xem bằng mắt.
+            if (args.Length > 1 && args[0] == "--render-preview") return RenderPreview(args[1]);
+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.ThreadException += (s, e) => Report(e.Exception);
@@ -25,6 +28,105 @@ namespace TreSSH
 
             Application.Run(new MainForm());
             return 0;
+        }
+
+        // Dữ liệu mô phỏng cho ảnh xem trước: ~3 phút, CPU dao động + một đợt tăng, mạng có đợt tải lớn, đĩa có đợt ghi dài.
+        static Monitor.HostMetric Demo(int i, DateTime t0, bool gap)
+        {
+            double cpu = Math.Min(99, 35 + 22 * Math.Sin(i / 6.0) + (i > 40 ? 28 : 0));
+            double down = 400e3 + 300e3 * Math.Sin(i / 4.0) + (i % 17 == 0 ? 3.2e6 : 0);
+            double up = 80e3 + 40e3 * Math.Sin(i / 5.0);
+            double ior = i % 13 == 0 ? 4e6 : 2e5;
+            double iow = (i > 20 && i < 35) ? 6e6 : 3e5;
+            return new Monitor.HostMetric
+            {
+                HasData = true, At = t0.AddSeconds(i * 3 + (gap && i >= 20 ? 60 : 0)), Cpu = cpu, Cores = 8, Load = "1.42", UptimeSec = 3 * 86400 + 4 * 3600,
+                MemTotal = 16e9, MemUsed = 9.6e9, DiskSize = 5e11, DiskUsed = 3.1e11,
+                HasNet = true, NetDown = down, NetUp = up, HasIo = true, IoRead = ior, IoWrite = iow
+            };
+        }
+
+        static void Save(System.Windows.Forms.Control c, string dir, string name)
+        {
+            using (var bmp = new System.Drawing.Bitmap(c.Width, c.Height))
+            {
+                c.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, c.Width, c.Height));
+                bmp.Save(Path.Combine(dir, name), System.Drawing.Imaging.ImageFormat.Png);
+            }
+            Console.WriteLine("đã xuất " + name + " (" + c.Width + "x" + c.Height + ")");
+        }
+
+        static int RenderPreview(string dir)
+        {
+            try
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Directory.CreateDirectory(dir);
+                var t0 = new DateTime(2026, 1, 1, 12, 0, 0);
+
+                // 1) Ba thẻ giám sát: khỏe mạnh (đang rê chuột), có cảnh báo, và đã từng mất kết nối (đứt quãng)
+                using (var panel = new System.Windows.Forms.Panel { Width = 1260, Height = 360, BackColor = System.Drawing.Color.FromArgb(0xF0, 0xF0, 0xF0) })
+                {
+                    var c1 = new Monitor.MetricCard("web-prod-01   root@10.0.0.12") { Left = 8, Top = 8 };
+                    var c2 = new Monitor.MetricCard("db-prod-02   root@10.0.0.20") { Left = 418, Top = 8 };
+                    var c3 = new Monitor.MetricCard("cache-03   deploy@10.0.0.31") { Left = 828, Top = 8 };
+                    panel.Controls.AddRange(new System.Windows.Forms.Control[] { c1, c2, c3 });
+                    panel.CreateControl();
+                    for (int i = 0; i < 60; i++) { c1.Apply(Demo(i, t0, false)); c3.Apply(Demo(i, t0, true)); }
+                    for (int i = 0; i < 60; i++) { var m = Demo(i, t0, false); m.Cpu = 90 + (i % 7); m.DiskUsed = 4.7e11; c2.Apply(m); }
+                    c2.SetAlerts(new[] { "CPU 97%", "Đĩa 94%" });
+                    c1.HoverAtX(c1.CpuChart.Left + 230);
+                    Save(panel, dir, "1-the-giam-sat.png");
+                }
+
+                // 2) Bảng tiến trình
+                using (var pp = new Monitor.ProcessPage("web-prod-01", null) { Width = 1100, Height = 460 })
+                {
+                    pp.CreateControl();
+                    var sn = new Monitor.ProcSnapshot { MemTotalKb = 16e6 };
+                    Action<int, string, char, double, long, string, string> add = (pid, user, st, cpu, rss, start, args) =>
+                        sn.Procs.Add(new Monitor.ProcInfo { Pid = pid, User = user, State = st, Cpu = cpu, RssKb = rss, MemPct = rss * 100.0 / 16e6, ElapsedSec = 90061 + pid, StartTicks = start, Args = args });
+                    add(4401, "postgres", 'R', 88.3, 1840000, "1", "postgres: app app 10.0.0.5(51234) SELECT");
+                    add(812, "www-data", 'R', 37.5, 280000, "2", "nginx: worker process");
+                    add(813, "www-data", 'S', 12.1, 275000, "3", "nginx: worker process");
+                    add(2210, "deploy", 'S', 6.4, 920000, "4", "/usr/bin/java -Xmx1g -jar /srv/app/orders-service.jar --spring.profiles.active=prod");
+                    add(1500, "root", 'S', 0.4, 9000, "5", "sshd: root@pts/0");
+                    add(3302, "redis", 'S', 0.3, 64000, "6", "/usr/bin/redis-server 127.0.0.1:6379");
+                    add(999, "deploy", 'Z', 0.0, 0, "7", "[sh] <defunct>");
+                    add(1, "root", 'S', 0.0, 12000, "8", "/sbin/init splash");
+                    add(640, "root", 'S', 0.0, 35000, "9", "/usr/sbin/cron -f");
+                    add(2, "root", 'S', 0.0, 0, "10", "[kthreadd]");
+                    pp.ApplySnapshot(sn);
+                    pp.List.Items[0].Selected = true;
+                    Save(pp, dir, "2-tien-trinh.png");
+                }
+
+                // 3) Terminal có màu
+                using (var tv = new Term.TerminalView { Width = 760, Height = 300 })
+                {
+                    tv.CreateControl();
+                    tv.Print("\u001b[1;32mroot@web-prod-01\u001b[0m:\u001b[1;34m/var/log\u001b[0m# ls --color\r\n" +
+                             "\u001b[1;34mnginx\u001b[0m  \u001b[1;34mpostgresql\u001b[0m  \u001b[0;32mdeploy.sh\u001b[0m  \u001b[1;31mapp.log.gz\u001b[0m  syslog\r\n" +
+                             "root@web-prod-01:/var/log# echo \"Tiếng Việt: Hà Nội — đ ư ơ ă â\"\r\nTiếng Việt: Hà Nội — đ ư ơ ă â\r\n" +
+                             "root@web-prod-01:/var/log# \u001b[7m top \u001b[0m \u001b[4mgạch chân\u001b[0m \u001b[38;5;208m256 màu\u001b[0m \u001b[38;2;120;200;255mtruecolor\u001b[0m\r\n");
+                    Save(tv, dir, "3-terminal.png");
+                }
+
+                // 4) Cửa sổ chính (có thể trống nếu TabControl gốc không chụp được qua DrawToBitmap)
+                using (var mf = new MainForm())
+                {
+                    mf.CreateControl();
+                    mf.Width = 1200; mf.Height = 700;
+                    Save(mf, dir, "4-cua-so-chinh.png");
+                }
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("RENDER FAIL: " + ex);
+                return 1;
+            }
         }
 
         static int _selfFail;
@@ -248,6 +350,97 @@ namespace TreSSH
                 Expect(txtKill.Contains("NGAY LẬP TỨC") && !txtTerm.Contains("NGAY LẬP TỨC"), "SIGKILL có cảnh báo mất dữ liệu, SIGTERM thì không");
                 Expect(!txtTerm.Contains("sshd"), "tiến trình thường không có cảnh báo sshd");
                 Expect(Monitor.ProcessPage.ConfirmText("s", new Monitor.ProcInfo { Pid = 1500, User = "root", Args = "sshd: root@pts/0", RssKb = 1 }, Monitor.ProcessKiller.Term).Contains("MẤT KẾT NỐI SSH"), "dừng sshd → cảnh báo có thể mất kết nối SSH");
+
+                // ---- Biểu đồ lịch sử CPU / mạng / đĩa ----
+                var t0 = new DateTime(2026, 1, 1, 12, 0, 0);
+                Func<double, double?, double?, double?, double?, int, Monitor.HostMetric> mkSample = (cpu, nd, nu, ir, iw, sec) => new Monitor.HostMetric
+                {
+                    HasData = true, At = t0.AddSeconds(sec), Cpu = cpu, Cores = 4, Load = "0.5", UptimeSec = 3600,
+                    MemTotal = 8e9, MemUsed = 8e8, DiskSize = 1e11, DiskUsed = 4e10,
+                    HasNet = nd.HasValue, NetDown = nd ?? 0, NetUp = nu ?? 0, HasIo = ir.HasValue, IoRead = ir ?? 0, IoWrite = iw ?? 0
+                };
+                Func<System.Collections.Generic.List<Monitor.HostMetric>, Func<Monitor.MetricCard, System.Drawing.Rectangle>, Func<System.Drawing.Color, bool>, int, int, int> countIn =
+                    (samples, rectOf, pred, x0, x1) =>
+                    {
+                        using (var card = new Monitor.MetricCard("srv-test"))
+                        {
+                            card.CreateControl();
+                            foreach (var sm in samples) card.Apply(sm);
+                            using (var bmp = new System.Drawing.Bitmap(card.Width, card.Height))
+                            {
+                                card.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, card.Width, card.Height));
+                                var rc = rectOf(card); int n = 0;
+                                for (int y = rc.Top; y < rc.Bottom; y++)
+                                    for (int x = Math.Max(rc.Left, x0); x <= Math.Min(rc.Right - 1, x1); x++) if (pred(bmp.GetPixel(x, y))) n++;
+                                return n;
+                            }
+                        }
+                    };
+                Func<System.Drawing.Color, bool> isTeal = c => Math.Abs(c.R - 0x2A) < 24 && Math.Abs(c.G - 0x9D) < 24 && Math.Abs(c.B - 0x8F) < 24;
+                Func<System.Drawing.Color, bool> isCoral = c => Math.Abs(c.R - 0xE7) < 24 && Math.Abs(c.G - 0x6F) < 24 && Math.Abs(c.B - 0x51) < 24;
+                Func<Monitor.MetricCard, System.Drawing.Rectangle> netR = c => c.NetChart, ioR = c => c.IoChart;
+                Func<int, int, Func<int, Monitor.HostMetric>, System.Collections.Generic.List<Monitor.HostMetric>> series = (from, to, f) =>
+                {
+                    var l = new System.Collections.Generic.List<Monitor.HostMetric>();
+                    for (int sec = from; sec <= to; sec += 3) l.Add(f(sec));
+                    return l;
+                };
+
+                // 1) Có lịch sử → vẽ đường; chỉ 1 mẫu → chưa có đường để vẽ
+                var ramp = series(0, 117, sec => mkSample(20 + sec / 6, sec * 3e4, 1e5, 1.5e6, (sec / 3 % 10) * 2e6, sec));
+                int netLine = countIn(ramp, netR, isBlue, 0, 9999);
+                int netOne = countIn(series(0, 0, sec => mkSample(20, 1e6, 1e5, 1e6, 1e6, sec)), netR, isBlue, 0, 9999);
+                Expect(netLine > 150 && netOne < 30, "biểu đồ mạng vẽ đường khi có lịch sử (" + netOne + " → " + netLine + " px xanh dương)");
+                int tealN = countIn(ramp, ioR, isTeal, 0, 9999), coralN = countIn(ramp, ioR, isCoral, 0, 9999);
+                Expect(tealN > 40 && coralN > 40, "biểu đồ đĩa vẽ cả đường đọc (xanh ngọc " + tealN + " px) và ghi (cam " + coralN + " px)");
+
+                // 2) CHỖ ĐỨT: server mất kết nối 55s → khoảng giữa phải TRỐNG, không được nối liền
+                Func<int, Monitor.HostMetric> flat = sec => mkSample(20, 1e6, 1e5, 1e6, 1e6, sec);
+                var withGap = series(0, 45, flat); withGap.AddRange(series(100, 145, flat));
+                var noGap = series(0, 145, flat);
+                int gapMid = countIn(withGap, netR, isBlue, 185, 265);         // khoảng t≈50..95s
+                int gapLeft = countIn(withGap, netR, isBlue, 90, 165);
+                int gapRight = countIn(withGap, netR, isBlue, 285, 360);
+                int contMid = countIn(noGap, netR, isBlue, 185, 265);
+                Expect(gapMid == 0 && gapLeft > 20 && gapRight > 20, "mất kết nối → biểu đồ ĐỨT (giữa: " + gapMid + " px, hai bên: " + gapLeft + " và " + gapRight + " px)");
+                Expect(contMid > 20, "đối chứng: đo liên tục thì đường liền (" + contMid + " px)");
+
+                // 3) Thang trục Y: lưu lượng lớn chạm đỉnh; nhiễu 84 B/s KHÔNG bị phóng đại lên đầy biểu đồ
+                Func<Monitor.MetricCard, System.Drawing.Rectangle> netTop = c => new System.Drawing.Rectangle(c.NetChart.Left, c.NetChart.Top, c.NetChart.Width, 9);
+                Func<Monitor.MetricCard, System.Drawing.Rectangle> netUpperHalf = c => new System.Drawing.Rectangle(c.NetChart.Left, c.NetChart.Top, c.NetChart.Width, c.NetChart.Height / 2);
+                Func<Monitor.MetricCard, System.Drawing.Rectangle> netBottom = c => new System.Drawing.Rectangle(c.NetChart.Left, c.NetChart.Bottom - 8, c.NetChart.Width, 8);
+                var heavy = series(0, 57, sec => mkSample(20, 5e6, 1e5, 1, 1, sec));
+                var idle = series(0, 57, sec => mkSample(20, 84, 84, 1, 1, sec));
+                int heavyTop = countIn(heavy, netTop, isBlue, 0, 300), idleUpper = countIn(idle, netUpperHalf, isBlue, 0, 9999), idleBottom = countIn(idle, netBottom, isBlue, 0, 9999);
+                Expect(heavyTop > 10, "lưu lượng 5 MB/s → đường chạm gần đỉnh biểu đồ (" + heavyTop + " px)");
+                Expect(idleUpper == 0 && idleBottom > 5, "nhiễu 84 B/s → đường nằm sát đáy, không phóng đại (nửa trên: " + idleUpper + " px, đáy: " + idleBottom + " px)");
+
+                // 4) Máy không có số liệu mạng/đĩa → không vẽ đường nào
+                var noNetIo = series(0, 57, sec => mkSample(20, null, null, null, null, sec));
+                Expect(countIn(noNetIo, netR, isBlue, 0, 9999) == 0, "không có số liệu mạng → biểu đồ mạng không vẽ đường");
+                Expect(countIn(noNetIo, ioR, isTeal, 0, 9999) == 0 && countIn(noNetIo, ioR, isCoral, 0, 9999) == 0, "không có số liệu đĩa → biểu đồ đĩa không vẽ đường");
+
+                // 5) Rê chuột: số chính xác cùng thời điểm ở cả ba biểu đồ
+                using (var hc = new Monitor.MetricCard("srv-test"))
+                {
+                    hc.CreateControl();
+                    foreach (var sm in ramp) hc.Apply(sm);
+                    Expect(hc.Readout(0) == null, "chưa rê chuột → không có số đọc");
+                    hc.HoverAtX(hc.CpuChart.Right - 2);
+                    var r0 = hc.Readout(0); var r1 = hc.Readout(1); var r2 = hc.Readout(2);
+                    Expect(r0 != null && r0.Contains("%") && r0.Contains(":"), "rê chuột: biểu đồ CPU hiện giờ + % (" + r0 + ")");
+                    Expect(r1 != null && r1.Contains("↓") && r1.Contains("↑") && r1.Contains("/s"), "rê chuột: biểu đồ mạng hiện ↓ ↑ (" + r1 + ")");
+                    Expect(r2 != null && r2.Contains("đọc") && r2.Contains("ghi"), "rê chuột: biểu đồ đĩa hiện đọc/ghi (" + r2 + ")");
+                    hc.HoverAtX(-1);
+                    Expect(hc.Readout(1) == null, "rời chuột → hết số đọc");
+                }
+                using (var hn = new Monitor.MetricCard("srv-test"))
+                {
+                    hn.CreateControl();
+                    foreach (var sm in noNetIo) hn.Apply(sm);
+                    hn.HoverAtX(hn.CpuChart.Right - 2);
+                    Expect(hn.Readout(1) != null && hn.Readout(1).Contains("—"), "rê chuột trên máy không có mạng → hiện '—', không phải số 0");
+                }
                 return _selfFail == 0 ? 0 : 1;
             }
             catch (Exception ex)

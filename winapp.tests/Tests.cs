@@ -61,6 +61,7 @@ namespace TreSSH.Tests
             Metrics();
             Alerts();
             Processes();
+            History();
 
             Console.WriteLine(_fail == 0 ? "\nTẤT CẢ ĐỀU ĐẠT" : "\nCÓ " + _fail + " TEST HỎNG");
             return _fail == 0 ? 0 : 1;
@@ -515,6 +516,94 @@ namespace TreSSH.Tests
             Check(ProcessKiller.Classify(1, "kill: (812) - No such process").Outcome == KillOutcome.Gone, "'No such process' → đã mất");
             var other = ProcessKiller.Classify(2, "lỗi lạ xyz");
             Check(other.Outcome == KillOutcome.Failed && other.Message.Contains("xyz"), "lỗi khác → giữ nguyên nội dung lỗi");
+        }
+
+        // ---- Lịch sử cho biểu đồ ----
+        static HostMetric Hm(DateTime at, double cpu = 10, double? netDown = null, double? netUp = null, double? ioR = null, double? ioW = null)
+        {
+            return new HostMetric
+            {
+                HasData = true, At = at, Cpu = cpu,
+                HasNet = netDown.HasValue, NetDown = netDown ?? 0, NetUp = netUp ?? 0,
+                HasIo = ioR.HasValue, IoRead = ioR ?? 0, IoWrite = ioW ?? 0
+            };
+        }
+
+        static void History()
+        {
+            Console.WriteLine("Kiểm thử lịch sử biểu đồ");
+
+            // 1) Cửa sổ thời gian: chỉ lấy mẫu trong N giây gần nhất, tính lùi từ mẫu mới nhất
+            var h = new MetricHistory();
+            for (int sec = 0; sec <= 600; sec += 3) h.Add(Hm(T0.AddSeconds(sec), cpu: sec % 100));
+            Eq(201, h.Count, "201 mẫu (600s / 3s + 1)");
+            var w = h.Window(180);
+            Eq(61, w.Count, "cửa sổ 180s chứa 61 mẫu");
+            Check(w[0].T == T0.AddSeconds(420) && w[w.Count - 1].T == T0.AddSeconds(600), "cửa sổ đúng khoảng [420s, 600s]");
+            Eq(0, new MetricHistory().Window(180).Count, "lịch sử rỗng → cửa sổ rỗng");
+
+            // 2) Dữ liệu thiếu: máy không có mạng/đĩa → NaN (khác với 0 = có đo nhưng im lặng)
+            h = new MetricHistory();
+            h.Add(Hm(T0, netDown: null, ioR: null));
+            Check(double.IsNaN(h.Last.NetDown) && double.IsNaN(h.Last.IoWrite), "thiếu mạng/đĩa → NaN, không phải 0");
+            h.Add(Hm(T0.AddSeconds(3), netDown: 0, netUp: 0, ioR: 0, ioW: 0));
+            Check(h.Last.NetDown == 0 && h.Last.IoRead == 0, "đo được 0 B/s → là 0, không phải NaN");
+
+            // 3) Mẫu đi ngược thời gian (đồng hồ bị chỉnh) bị bỏ
+            h = new MetricHistory();
+            h.Add(Hm(T0.AddSeconds(10))); h.Add(Hm(T0.AddSeconds(5))); h.Add(Hm(T0.AddSeconds(10)));
+            Eq(1, h.Count, "mẫu cũ hơn hoặc trùng giờ bị bỏ");
+
+            // 4) Giới hạn bộ nhớ: theo thời gian (1 giờ) và theo số mẫu
+            h = new MetricHistory();
+            for (int sec = 0; sec <= 7200; sec += 10) h.Add(Hm(T0.AddSeconds(sec)));      // 2 giờ, 10s/mẫu
+            Check((h.Last.T - h.Window(1e9)[0].T).TotalSeconds <= MetricHistory.KeepSeconds, "chỉ giữ ≤ 1 giờ");
+            h = new MetricHistory();
+            for (int i = 0; i < 5000; i++) h.Add(Hm(T0.AddMilliseconds(i * 100)));         // 5000 mẫu trong 500s
+            Eq(MetricHistory.MaxSamples, h.Count, "chỉ giữ tối đa 2000 mẫu");
+            Check(h.Last.T == T0.AddMilliseconds(4999 * 100), "giữ mẫu MỚI nhất, bỏ mẫu cũ");
+
+            // 5) Nhận diện chỗ đứt quãng (server mất kết nối)
+            Check(!MetricHistory.IsGap(T0, T0.AddSeconds(3), 3), "cách 3s ở chu kỳ 3s → liền");
+            Check(!MetricHistory.IsGap(T0, T0.AddSeconds(8), 3), "cách 8s (đo chậm một chút) ở chu kỳ 3s → vẫn liền");
+            Check(MetricHistory.IsGap(T0, T0.AddSeconds(30), 3), "cách 30s ở chu kỳ 3s → ĐỨT (mất kết nối)");
+            Check(!MetricHistory.IsGap(T0, T0.AddSeconds(30), 30), "cách 30s ở chu kỳ 30s → liền");
+
+            // 6) Cửa sổ hiển thị theo chu kỳ
+            Eq(180.0, MetricHistory.WindowFor(2), "chu kỳ 2s → 3 phút");
+            Eq(180.0, MetricHistory.WindowFor(3), "chu kỳ 3s → 3 phút");
+            Eq(300.0, MetricHistory.WindowFor(5), "chu kỳ 5s → 5 phút");
+            Eq(600.0, MetricHistory.WindowFor(10), "chu kỳ 10s → 10 phút");
+            Eq(1800.0, MetricHistory.WindowFor(30), "chu kỳ 30s → 30 phút");
+            Eq(1800.0, MetricHistory.WindowFor(120), "tối đa 30 phút");
+
+            // 7) Thang trục Y: bậc đẹp, có sàn
+            Eq(MetricHistory.NetFloor, MetricHistory.NiceCeil(0, MetricHistory.NetFloor), "không có lưu lượng → thang = sàn 10K");
+            Eq(MetricHistory.NetFloor, MetricHistory.NiceCeil(84, MetricHistory.NetFloor), "84 B/s (nhiễu) → thang vẫn là sàn, biểu đồ phẳng đáy");
+            Eq(MetricHistory.NetFloor, MetricHistory.NiceCeil(double.NaN, MetricHistory.NetFloor), "NaN → sàn");
+            Eq(2.0 * 1024 * 1024, MetricHistory.NiceCeil(1.2 * 1024 * 1024, MetricHistory.NetFloor), "1.2M/s → thang 2M");
+            Eq(2.0 * 1024 * 1024, MetricHistory.NiceCeil(2.0 * 1024 * 1024, MetricHistory.NetFloor), "đúng 2M/s → thang 2M (không nhảy bậc)");
+            Eq(5.0 * 1024 * 1024, MetricHistory.NiceCeil(2.0 * 1024 * 1024 + 1, MetricHistory.NetFloor), "vượt 2M một chút → thang 5M");
+            Eq(500.0 * 1024, MetricHistory.NiceCeil(300 * 1024, MetricHistory.NetFloor), "300K/s → thang 500K");
+            Eq(1024.0 * 1024, MetricHistory.NiceCeil(600 * 1024, MetricHistory.NetFloor), "600K/s → thang 1.0M (qua bậc đơn vị)");
+            Eq(10.0 * 1024 * 1024 * 1024, MetricHistory.NiceCeil(7.0 * 1024 * 1024 * 1024, MetricHistory.NetFloor), "7G/s → thang 10G");
+            Eq(MetricHistory.IoFloor, MetricHistory.NiceCeil(5000, MetricHistory.IoFloor), "đĩa nhẹ → sàn 100K");
+            Check(MetricHistory.NiceCeil(1e30, MetricHistory.NetFloor) == 1e30, "giá trị vượt mọi bậc → trả nguyên, không văng");
+            var oc = CultureInfo.CurrentCulture; CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            try
+            {
+                Eq("2.0M/s", MetricFormat.Rate(MetricHistory.NiceCeil(1.2 * 1024 * 1024, MetricHistory.NetFloor)), "nhãn thang đọc được: '2.0M/s' (không phải 1.9M/s)");
+                Eq("500.0K/s", MetricFormat.Rate(MetricHistory.NiceCeil(300 * 1024, MetricHistory.NetFloor)), "nhãn thang '500.0K/s'");
+            }
+            finally { CultureInfo.CurrentCulture = oc; }
+
+            // 8) Tìm mẫu gần nhất khi rê chuột
+            w = new List<MetricSample>();
+            foreach (var sec in new[] { 0, 3, 6, 9 }) w.Add(new MetricSample { T = T0.AddSeconds(sec) });
+            Eq(2, MetricHistory.Nearest(w, T0.AddSeconds(6.4)), "gần 6.4s nhất là mẫu 6s");
+            Eq(0, MetricHistory.Nearest(w, T0.AddSeconds(-100)), "trước mẫu đầu → mẫu đầu");
+            Eq(3, MetricHistory.Nearest(w, T0.AddSeconds(500)), "sau mẫu cuối → mẫu cuối");
+            Eq(-1, MetricHistory.Nearest(new List<MetricSample>(), T0), "rỗng → -1");
         }
 
         static string LineText(Cell[] line)

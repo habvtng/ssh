@@ -1,7 +1,7 @@
 # Build app WinForms (C#, .NET Framework 4.5) — bản dành cho Windows đời cũ:
 # không WebView2, không UCRT, không cần cài runtime (Windows 8 / Server 2012 có sẵn .NET 4.5).
 # Kết quả: MỘT file TreSSH.exe (DLL phụ thuộc nhúng sẵn bên trong).
-# CI còn chạy: test parser + --selftest (vẽ terminal và thẻ giám sát ra bitmap, kiểm màu pixel, bố cục tab Giám sát/Tiến trình, sắp xếp–lọc–nút dừng, bảng mã phím).
+# CI còn chạy: test parser + --selftest (vẽ terminal và thẻ giám sát ra bitmap, kiểm màu pixel, bố cục tab Giám sát/Tiến trình, sắp xếp–lọc–nút dừng, biểu đồ lịch sử, bảng mã phím) + xuất ảnh PNG giao diện thật làm artifact tre-ssh-previews.
 name: Windows C#
 
 on:
@@ -22,7 +22,7 @@ jobs:
       - name: Build
         run: dotnet build winapp/TreSSH.Win.csproj -c Release
 
-      # 163 ca: parser VT100/xterm (màu, cuộn, alt screen, UTF-8 tách gói, resize…) + phân tích số đo + bộ máy cảnh báo + tiến trình/kill.
+      # 203 ca: parser VT100/xterm (màu, cuộn, alt screen, UTF-8 tách gói, resize…) + phân tích số đo + bộ máy cảnh báo + tiến trình/kill + lịch sử biểu đồ.
       - name: Test lõi terminal
         run: dotnet run --project winapp.tests -c Release
 
@@ -42,6 +42,20 @@ jobs:
           $p = Start-Process "$env:TEMP\TreSSH.exe" -ArgumentList "--selftest" -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { Write-Error "selftest fail (exit $($p.ExitCode))"; exit 1 }
           Write-Host "OK: .exe chạy độc lập, nạp được SSH.NET + Newtonsoft.Json, control terminal vẽ đúng."
+
+      # Xuất ảnh PNG của giao diện thật (thẻ giám sát, tiến trình, terminal, cửa sổ chính) để xem bằng mắt.
+      - name: Xuất ảnh xem trước
+        shell: pwsh
+        run: |
+          $p = Start-Process "$env:TEMP\TreSSH.exe" -ArgumentList "--render-preview","$env:GITHUB_WORKSPACE\previews" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { Write-Error "render-preview fail (exit $($p.ExitCode))"; exit 1 }
+          Get-ChildItem previews | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tre-ssh-previews
+          path: previews/*.png
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:

@@ -1,4 +1,5 @@
-// Thẻ số đo của một server: thanh CPU + RAM, biểu đồ CPU lịch sử, và dòng chi tiết (tải, uptime, đĩa…).
+// Thẻ số đo của một server: thanh CPU + RAM, biểu đồ lịch sử CPU / mạng / đĩa I/O (chung một trục thời gian),
+// và dòng chi tiết (tải, uptime, đĩa…). Rê chuột vào biểu đồ → con trỏ dọc + số chính xác ở cả ba biểu đồ.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -9,10 +10,10 @@ namespace TreSSH.Monitor
 {
     public class MetricCard : Control
     {
-        public const int HistorySize = 60;
-
         readonly string _title;
-        readonly List<double> _history = new List<double>();
+        readonly MetricHistory _hist = new MetricHistory();
+        double _intervalSec = 3;
+        int _hoverX = -1;             // toạ độ X con trỏ chuột trong thẻ (-1 = không rê)
         HostMetric _m;
         List<string> _alerts = new List<string>();
         bool _waiting = true;
@@ -23,14 +24,17 @@ namespace TreSSH.Monitor
         static readonly Color Red = Color.FromArgb(0xD0, 0x40, 0x40);
         static readonly Color Down = Color.FromArgb(0x2F, 0x7D, 0xD8);     // ↓ nhận
         static readonly Color Up = Color.FromArgb(0xA3, 0x47, 0xBA);       // ↑ gửi
+        static readonly Color Read = Color.FromArgb(0x2A, 0x9D, 0x8F);     // đọc đĩa (xanh ngọc)
+        static readonly Color Write = Color.FromArgb(0xE7, 0x6F, 0x51);    // ghi đĩa (cam san hô)
         static readonly Color Track = Color.FromArgb(0xE4, 0xE4, 0xE8);
+        static readonly Color ChartBg = Color.FromArgb(0xF4, 0xF4, 0xF7);
 
         public MetricCard(string title)
         {
             _title = title;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Size = new Size(380, 246);
+            Size = new Size(380, 330);
             Margin = new Padding(8);
             BackColor = Color.White;
         }
@@ -44,6 +48,64 @@ namespace TreSSH.Monitor
 
         public bool HasAlerts { get { return _alerts.Count > 0; } }
 
+        const int Pad = 12;
+
+        /// Chu kỳ làm mới (giây) — quyết định cửa sổ thời gian của biểu đồ và khi nào coi là "đứt quãng".
+        public double IntervalSec
+        {
+            get { return _intervalSec; }
+            set { _intervalSec = Math.Max(1, value); Invalidate(); }
+        }
+
+        // Ba biểu đồ (tọa độ trong thẻ). Public nội bộ để selftest CI đếm điểm ảnh đúng vùng.
+        internal Rectangle CpuChart { get { return new Rectangle(Pad, 88, Width - Pad * 2, 48); } }
+        internal Rectangle NetChart { get { return new Rectangle(Pad, 160, Width - Pad * 2, 36); } }
+        internal Rectangle IoChart { get { return new Rectangle(Pad, 220, Width - Pad * 2, 36); } }
+
+        double WindowSec { get { return MetricHistory.WindowFor(_intervalSec); } }
+
+        // ---- Rê chuột: con trỏ dọc đồng bộ thời gian trên cả ba biểu đồ ----
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            bool over = CpuChart.Contains(e.Location) || NetChart.Contains(e.Location) || IoChart.Contains(e.Location);
+            int x = over ? e.X : -1;
+            if (x != _hoverX) { _hoverX = x; Invalidate(); }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (_hoverX != -1) { _hoverX = -1; Invalidate(); }
+        }
+
+        /// Đặt vị trí con trỏ (selftest dùng thay cho chuột thật).
+        internal void HoverAtX(int x) { _hoverX = x; Invalidate(); }
+
+        /// Mẫu đang được trỏ tới (cùng thời điểm cho cả ba biểu đồ), hoặc null nếu không rê chuột / chưa có dữ liệu.
+        MetricSample? HoveredSample()
+        {
+            if (_hoverX < 0) return null;
+            var w = _hist.Window(WindowSec);
+            if (w.Count == 0) return null;
+            var r = CpuChart;
+            var right = w[w.Count - 1].T;
+            var t = right.AddSeconds(-WindowSec + (double)(_hoverX - r.Left) / r.Width * WindowSec);
+            int i = MetricHistory.Nearest(w, t);
+            return i < 0 ? (MetricSample?)null : w[i];
+        }
+
+        /// Chữ hiện khi rê chuột ở biểu đồ chart (0 = CPU, 1 = mạng, 2 = đĩa); null nếu không rê.
+        internal string Readout(int chart)
+        {
+            var s = HoveredSample();
+            if (!s.HasValue) return null;
+            var v = s.Value; var time = v.T.ToString("HH:mm:ss");
+            if (chart == 0) return time + "  " + Math.Round(v.Cpu) + "%";
+            if (chart == 1) return double.IsNaN(v.NetDown) ? time + "  —" : time + "  ↓" + MetricFormat.Rate(v.NetDown) + " ↑" + MetricFormat.Rate(v.NetUp);
+            return double.IsNaN(v.IoRead) ? time + "  —" : time + "  đọc " + MetricFormat.Rate(v.IoRead) + " ghi " + MetricFormat.Rate(v.IoWrite);
+        }
+
         /// Cập nhật số đo mới (gọi trên UI thread).
         public void Apply(HostMetric m)
         {
@@ -51,8 +113,7 @@ namespace TreSSH.Monitor
             if (m.HasData)
             {
                 _m = m;
-                _history.Add(m.Cpu);
-                if (_history.Count > HistorySize) _history.RemoveAt(0);
+                _hist.Add(m);          // lịch sử theo thời gian thực của từng mẫu → vẽ biểu đồ
             }
             else if (_m != null)
             {
@@ -115,9 +176,14 @@ namespace TreSSH.Monitor
                 DrawBar(g, small, ink, dim, pad, 60, w, "RAM", _m.MemFraction,
                         MetricFormat.Bytes(_m.MemUsed) + " / " + MetricFormat.Bytes(_m.MemTotal) + "  ·  " + (int)Math.Round(_m.MemFraction * 100) + "%");
 
-                DrawSparkline(g, new Rectangle(pad, 88, w, 48));
+                var win = _hist.Window(WindowSec);
+                var right = win.Count > 0 ? win[win.Count - 1].T : _m.At;
+                string windowText = WindowSec >= 600 ? (int)(WindowSec / 60) + " phút" : (WindowSec / 60).ToString("0.#") + " phút";
+                var cpuS = new[] { new Series { Get = x => x.Cpu, Color = Green } };
+                DrawChart(g, small, CpuChart, win, right, cpuS, 100, windowText + " gần nhất", "100%", 0);
 
-                // Mạng + đĩa I/O: tốc độ tức thời (đo ~0,5s). Không có số liệu thì hiện "—", không phải 0.
+                // Mạng + đĩa I/O: dòng chữ là tốc độ tức thời (đo ~0,5s), bên dưới là biểu đồ lịch sử cùng trục thời gian.
+                // Không có số liệu thì hiện "—", không phải 0.
                 g.DrawString("Mạng", small, dim, pad, 144);
                 float nx = pad + 38;
                 if (_m.HasNet)
@@ -128,17 +194,29 @@ namespace TreSSH.Monitor
                     Seg(g, small, Color.FromArgb(0x20, 0x20, 0x28), MetricFormat.Rate(_m.NetUp), nx, 144, 0);
                 }
                 else g.DrawString("—", small, dim, nx, 144);
+                double netMax = 0;
+                foreach (var x in win) { if (!double.IsNaN(x.NetDown)) netMax = Math.Max(netMax, Math.Max(x.NetDown, x.NetUp)); }
+                double netScale = MetricHistory.NiceCeil(netMax, MetricHistory.NetFloor);
+                DrawChart(g, small, NetChart, win, right,
+                          new[] { new Series { Get = x => x.NetDown, Color = Down }, new Series { Get = x => x.NetUp, Color = Up } },
+                          netScale, null, "tối đa " + MetricFormat.Rate(netScale), 1);
 
-                g.DrawString("Đĩa", small, dim, pad, 168);
+                g.DrawString("Đĩa", small, dim, pad, 204);
                 float dx = pad + 38;
                 if (_m.HasIo)
                 {
-                    dx = Seg(g, small, Color.FromArgb(0x70, 0x70, 0x78), "đọc", dx, 168, 4);
-                    dx = Seg(g, small, Color.FromArgb(0x20, 0x20, 0x28), MetricFormat.Rate(_m.IoRead), dx, 168, 16);
-                    dx = Seg(g, small, Color.FromArgb(0x70, 0x70, 0x78), "ghi", dx, 168, 4);
-                    Seg(g, small, Color.FromArgb(0x20, 0x20, 0x28), MetricFormat.Rate(_m.IoWrite), dx, 168, 0);
+                    dx = Seg(g, small, Read, "đọc", dx, 204, 4);
+                    dx = Seg(g, small, Color.FromArgb(0x20, 0x20, 0x28), MetricFormat.Rate(_m.IoRead), dx, 204, 16);
+                    dx = Seg(g, small, Write, "ghi", dx, 204, 4);
+                    Seg(g, small, Color.FromArgb(0x20, 0x20, 0x28), MetricFormat.Rate(_m.IoWrite), dx, 204, 0);
                 }
-                else g.DrawString("—", small, dim, dx, 168);
+                else g.DrawString("—", small, dim, dx, 204);
+                double ioMax = 0;
+                foreach (var x in win) { if (!double.IsNaN(x.IoRead)) ioMax = Math.Max(ioMax, Math.Max(x.IoRead, x.IoWrite)); }
+                double ioScale = MetricHistory.NiceCeil(ioMax, MetricHistory.IoFloor);
+                DrawChart(g, small, IoChart, win, right,
+                          new[] { new Series { Get = x => x.IoRead, Color = Read }, new Series { Get = x => x.IoWrite, Color = Write } },
+                          ioScale, null, "tối đa " + MetricFormat.Rate(ioScale), 2);
 
                 // Dòng chi tiết
                 var parts = new List<string>();
@@ -175,25 +253,89 @@ namespace TreSSH.Monitor
             g.DrawString(text, small, ink, bx, y + 16);
         }
 
-        // Biểu đồ vùng của CPU trong ~3 phút gần nhất (60 mẫu x 3s).
-        void DrawSparkline(Graphics g, Rectangle r)
+        class Series
         {
-            using (var bg = new SolidBrush(Color.FromArgb(0xF4, 0xF4, 0xF7))) g.FillRectangle(bg, r);
-            if (_history.Count < 2) return;
+            public Func<MetricSample, double> Get;
+            public Color Color;
+        }
 
-            var pts = new List<PointF>();
-            float step = r.Width / (float)(HistorySize - 1);
-            float startX = r.Right - step * (_history.Count - 1);
-            for (int i = 0; i < _history.Count; i++)
+        /// Vẽ một biểu đồ vùng: trục X là THỜI GIAN thực (cửa sổ windowSec kết thúc ở mẫu mới nhất), trục Y từ 0 đến yMax.
+        /// Đường bị ĐỨT ở chỗ không có số liệu (NaN) hoặc hai mẫu cách nhau quá xa (server mất kết nối) —
+        /// nối liền chỗ đó sẽ vẽ ra số liệu không hề tồn tại.
+        void DrawChart(Graphics g, Font small, Rectangle r, List<MetricSample> w, DateTime right, Series[] series,
+                       double yMax, string leftLabel, string rightLabel, int chartIndex)
+        {
+            using (var bg = new SolidBrush(ChartBg)) g.FillRectangle(bg, r);
+            double win = WindowSec;
+            var left = right.AddSeconds(-win);
+            Func<DateTime, float> X = t => r.Left + (float)((t - left).TotalSeconds / win * r.Width);
+            Func<double, float> Y = v => r.Bottom - 1 - (float)(Math.Max(0, Math.Min(1, v / yMax)) * (r.Height - 2));
+
+            bool any = false;
+            foreach (var se in series)
             {
-                float yy = r.Bottom - (float)(_history[i] / 100.0) * (r.Height - 2) - 1;
-                pts.Add(new PointF(startX + step * i, yy));
+                var seg = new List<PointF>();
+                MetricSample? prev = null;
+                Action flush = () =>
+                {
+                    if (seg.Count >= 2)
+                    {
+                        var fill = new List<PointF>(seg);
+                        fill.Add(new PointF(seg[seg.Count - 1].X, r.Bottom));
+                        fill.Add(new PointF(seg[0].X, r.Bottom));
+                        using (var fb = new SolidBrush(Color.FromArgb(series.Length > 1 ? 38 : 55, se.Color))) g.FillPolygon(fb, fill.ToArray());
+                        using (var pen = new Pen(se.Color, 1.5f)) g.DrawLines(pen, seg.ToArray());
+                    }
+                    else if (seg.Count == 1)   // mẫu đứng một mình giữa hai chỗ đứt → chấm tròn nhỏ
+                        using (var sb = new SolidBrush(se.Color)) g.FillEllipse(sb, seg[0].X - 1.5f, seg[0].Y - 1.5f, 3, 3);
+                    seg.Clear();
+                };
+                foreach (var x in w)
+                {
+                    double v = se.Get(x);
+                    bool gap = prev.HasValue && MetricHistory.IsGap(prev.Value.T, x.T, _intervalSec);
+                    if (double.IsNaN(v) || gap) flush();
+                    if (!double.IsNaN(v)) { seg.Add(new PointF(X(x.T), Y(v))); any = true; }
+                    prev = x;
+                }
+                flush();
             }
-            var fill = new List<PointF>(pts);
-            fill.Add(new PointF(pts[pts.Count - 1].X, r.Bottom));
-            fill.Add(new PointF(pts[0].X, r.Bottom));
-            using (var fb = new SolidBrush(Color.FromArgb(50, Green))) g.FillPolygon(fb, fill.ToArray());
-            using (var pen = new Pen(Green, 1.5f)) g.DrawLines(pen, pts.ToArray());
+
+            using (var dim = new SolidBrush(Color.FromArgb(0x70, 0x70, 0x78)))
+            using (var bgBrush = new SolidBrush(ChartBg))
+            {
+                if (!any)
+                {
+                    const string none = "không có số liệu";
+                    var sz = g.MeasureString(none, small);
+                    g.DrawString(w.Count < 2 && chartIndex == 0 ? "đang thu thập…" : none, small, dim, r.Left + (r.Width - sz.Width) / 2, r.Top + (r.Height - sz.Height) / 2);
+                }
+
+                // Con trỏ dọc (cùng thời điểm ở cả ba biểu đồ) + số chính xác thay cho nhãn thang
+                string rightText = rightLabel;
+                var hov = HoveredSample();
+                if (hov.HasValue)
+                {
+                    float hx = X(hov.Value.T);
+                    using (var pen = new Pen(Color.FromArgb(0x50, 0x50, 0x58), 1f) { DashStyle = DashStyle.Dash }) g.DrawLine(pen, hx, r.Top, hx, r.Bottom);
+                    rightText = Readout(chartIndex);
+                }
+
+                if (!string.IsNullOrEmpty(leftLabel))
+                {
+                    var sz = g.MeasureString(leftLabel, small);
+                    g.FillRectangle(bgBrush, r.Left + 2, r.Top + 1, sz.Width - 4, sz.Height - 3);
+                    g.DrawString(leftLabel, small, dim, r.Left, r.Top);
+                }
+                if (!string.IsNullOrEmpty(rightText))
+                {
+                    var sz = g.MeasureString(rightText, small);
+                    float tx = r.Right - sz.Width + 2;
+                    g.FillRectangle(bgBrush, tx + 2, r.Top + 1, sz.Width - 4, sz.Height - 3);
+                    using (var ink = new SolidBrush(hov.HasValue ? Color.FromArgb(0x20, 0x20, 0x28) : Color.FromArgb(0x70, 0x70, 0x78)))
+                        g.DrawString(rightText, small, ink, tx, r.Top);
+                }
+            }
         }
 
         static void FillRound(Graphics g, Brush b, Rectangle r, int radius)
