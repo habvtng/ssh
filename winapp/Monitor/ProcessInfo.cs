@@ -24,7 +24,12 @@ namespace TreSSH.Monitor
         public string Args = "";
 
         /// Luồng kernel ([kthreadd], [kworker/0:1]…): không dừng được và thường không cần xem.
-        public bool IsKernelThread { get { return RssKb == 0 && Args.StartsWith("["); } }
+        /// KHÔNG gồm zombie: ps cũng in zombie dạng "[sh] <defunct>" với RSS = 0, nhưng đó là tiến trình người dùng
+        /// đã chết mà người dùng cần THẤY (nhận nhầm sẽ ẩn nó mặc định và báo sai lý do khi không cho dừng).
+        public bool IsKernelThread
+        {
+            get { return State != 'Z' && RssKb == 0 && Args.StartsWith("[") && Args.TrimEnd().EndsWith("]"); }
+        }
 
         /// Tên chương trình (phần đầu của dòng lệnh, bỏ đường dẫn).
         public string Name

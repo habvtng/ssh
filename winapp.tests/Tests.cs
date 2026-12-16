@@ -467,7 +467,11 @@ namespace TreSSH.Tests
             Eq("postgres", pg.Name, "tên lấy phần cuối đường dẫn");
             Check(snap.Procs.First(p => p.Pid == 2).IsKernelThread, "[kthreadd] là luồng kernel");
             Check(!snap.Procs.First(p => p.Pid == 1).IsKernelThread, "init không phải luồng kernel");
-            Check(!snap.Procs.First(p => p.Pid == 999).IsKernelThread || true, "zombie có args dạng [..] nhưng RSS=0 (ghi nhận)");
+            // ps in zombie là "[sh] <defunct>" với RSS = 0 — giống luồng kernel ở bề ngoài nhưng KHÔNG phải: người dùng cần thấy nó.
+            Check(!snap.Procs.First(p => p.Pid == 999).IsKernelThread, "zombie '[sh] <defunct>' KHÔNG bị nhận nhầm là luồng kernel");
+            Check(new ProcInfo { Args = "[kworker/0:1]", RssKb = 0, State = 'I' }.IsKernelThread, "[kworker/0:1] là luồng kernel");
+            Check(!new ProcInfo { Args = "[sh] <defunct>", RssKb = 0, State = 'S' }.IsKernelThread, "dòng '<defunct>' không bao giờ là luồng kernel dù trạng thái không phải Z");
+            Check(!new ProcInfo { Args = "[ ngoặc mở không đóng", RssKb = 0 }.IsKernelThread, "'[' không có ']' đóng → không phải luồng kernel");
             Eq('Z', snap.Procs.First(p => p.Pid == 999).State, "nhận ra zombie");
             Check(snap.Procs.First(p => p.Pid == 5000).Args.StartsWith("python3"), "dòng lệnh có TAB không làm hỏng cột");
             Eq("ps", ProcessParser.Parse("ERR:ps\n").Error == null ? "" : "ps", "thiếu lệnh ps → báo lỗi");
