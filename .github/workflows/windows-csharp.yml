@@ -49,12 +49,14 @@ jobs:
         run: |
           $p = Start-Process "$env:TEMP\TreSSH.exe" -ArgumentList "--render-preview","$env:GITHUB_WORKSPACE\previews" -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { Write-Error "render-preview fail (exit $($p.ExitCode))"; exit 1 }
-          Get-ChildItem previews | Select-Object Name, Length
+          Get-ChildItem previews, previews/toi | Select-Object Name, Length
 
       - uses: actions/upload-artifact@v4
         with:
           name: tre-ssh-previews
-          path: previews/*.png
+          path: |
+            previews/*.png
+            previews/toi/*.png
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
