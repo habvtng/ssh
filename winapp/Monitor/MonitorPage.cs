@@ -197,7 +197,7 @@ namespace TreSSH.Monitor
             it.SubItems.Add(ev.HostName);
             it.SubItems.Add(fired ? "⚠ Cảnh báo" : "✔ Đã ổn");
             it.SubItems.Add(ev.Message);
-            it.ForeColor = fired ? Color.FromArgb(0xB0, 0x20, 0x20) : Color.FromArgb(0x1F, 0x7A, 0x34);
+            it.ForeColor = fired ? ThemeManager.Err : ThemeManager.Ok;
             _log.Items.Insert(0, it);                              // mới nhất ở trên cùng
             while (_log.Items.Count > MaxLog) _log.Items.RemoveAt(_log.Items.Count - 1);
         }

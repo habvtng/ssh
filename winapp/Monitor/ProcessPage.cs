@@ -21,7 +21,7 @@ namespace TreSSH.Monitor
         readonly CheckBox _hideKernel = new CheckBox { Text = "Ẩn luồng kernel", Checked = true, AutoSize = true, Padding = new Padding(0, 4, 0, 0) };
         readonly CheckBox _auto = new CheckBox { Text = "Tự làm mới (3s)", Checked = true, AutoSize = true, Padding = new Padding(0, 4, 0, 0) };
         readonly Button _btnTerm = new Button { Text = "Dừng (SIGTERM)", AutoSize = true, Enabled = false };
-        readonly Button _btnKill = new Button { Text = "Buộc dừng (SIGKILL)", AutoSize = true, Enabled = false, ForeColor = Color.FromArgb(0xB0, 0x20, 0x20) };
+        readonly Button _btnKill = new Button { Text = "Buộc dừng (SIGKILL)", AutoSize = true, Enabled = false, ForeColor = ThemeManager.Err };
         readonly Label _status = new Label { Dock = DockStyle.Bottom, Height = 24, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 0, 0) };
         readonly Timer _timer = new Timer { Interval = 3000 };
 
@@ -120,7 +120,7 @@ namespace TreSSH.Monitor
             if (!snap.Ok)
             {
                 // Lỗi: giữ nguyên danh sách cũ (đã đo được) và báo màu đỏ, không xóa trắng bảng.
-                _status.ForeColor = Color.FromArgb(0xB0, 0x20, 0x20);
+                _status.ForeColor = ThemeManager.Err;
                 _status.Text = "Lỗi: " + snap.Error + (_snap.Procs.Count > 0 ? "  (đang hiển thị số liệu cũ lúc " + _snap.At.ToString("HH:mm:ss") + ")" : "");
                 return;
             }
@@ -166,8 +166,8 @@ namespace TreSSH.Monitor
                     it.SubItems.Add(Elapsed(p.ElapsedSec));
                     it.SubItems.Add(p.State.ToString());
                     it.SubItems.Add(p.Args);
-                    if (p.State == 'Z') it.ForeColor = Color.Gray;                                  // zombie
-                    else if (p.Cpu >= 50) it.ForeColor = Color.FromArgb(0xC0, 0x60, 0x00);          // đang ngốn CPU
+                    if (p.State == 'Z') it.ForeColor = ThemeManager.Dim;                                  // zombie
+                    else if (p.Cpu >= 50) it.ForeColor = ThemeManager.Warn;          // đang ngốn CPU
                     _lv.Items.Add(it);
                     if (selKey != null && Key(p) == selKey) selItem = it;
                     if (topKey != null && Key(p) == topKey) topItem = it;
@@ -181,7 +181,7 @@ namespace TreSSH.Monitor
             for (int i = 0; i < Cols.Length; i++)
                 _lv.Columns[i].Text = Cols[i] + (i == _sortCol ? (_sortDesc ? " ▼" : " ▲") : "");
 
-            _status.ForeColor = SystemColors.ControlText;
+            _status.ForeColor = ThemeManager.Text;
             _status.Text = _server + " · " + list.Count + (list.Count != _snap.Procs.Count ? " / " + _snap.Procs.Count : "") + " tiến trình · đo lúc "
                          + _snap.At.ToString("HH:mm:ss") + " · CPU 100% = một lõi đầy";
             UpdateButtons();
@@ -263,14 +263,14 @@ namespace TreSSH.Monitor
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);   // mặc định "Không"
             if (answer != DialogResult.Yes) return;
 
-            _status.ForeColor = SystemColors.ControlText;
+            _status.ForeColor = ThemeManager.Text;
             _status.Text = "Đang gửi " + (signal == ProcessKiller.Kill ? "SIGKILL" : "SIGTERM") + " tới PID " + p.Pid + " …";
             var res = await Task.Run(() => _client.Kill(p.Pid, p.StartTicks, signal));
             if (_disposed) return;
 
             if (res.Outcome != KillOutcome.Ok)
             {
-                _status.ForeColor = Color.FromArgb(0xB0, 0x20, 0x20);
+                _status.ForeColor = ThemeManager.Err;
                 _status.Text = "PID " + p.Pid + ": " + res.Message;
                 if (res.Outcome == KillOutcome.Denied || res.Outcome == KillOutcome.Failed)
                     MessageBox.Show(res.Message, "Không dừng được PID " + p.Pid, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -283,9 +283,9 @@ namespace TreSSH.Monitor
             if (_disposed) return;
             await RefreshAsync();
             bool alive = _snap.Procs.Any(x => x.Pid == p.Pid && x.StartTicks == p.StartTicks);
-            if (!alive) { _status.ForeColor = Color.FromArgb(0x1F, 0x7A, 0x34); _status.Text = "✔ Đã dừng PID " + p.Pid + " (" + p.Name + ")"; }
-            else if (signal == ProcessKiller.Term) { _status.ForeColor = Color.FromArgb(0xC0, 0x60, 0x00); _status.Text = "PID " + p.Pid + " chưa thoát sau SIGTERM — có thể nó đang dọn dẹp, hoặc cần 'Buộc dừng (SIGKILL)'."; }
-            else { _status.ForeColor = Color.FromArgb(0xB0, 0x20, 0x20); _status.Text = "PID " + p.Pid + " vẫn còn sau SIGKILL (có thể đang kẹt ở trạng thái D chờ I/O của nhân)."; }
+            if (!alive) { _status.ForeColor = ThemeManager.Ok; _status.Text = "✔ Đã dừng PID " + p.Pid + " (" + p.Name + ")"; }
+            else if (signal == ProcessKiller.Term) { _status.ForeColor = ThemeManager.Warn; _status.Text = "PID " + p.Pid + " chưa thoát sau SIGTERM — có thể nó đang dọn dẹp, hoặc cần 'Buộc dừng (SIGKILL)'."; }
+            else { _status.ForeColor = ThemeManager.Err; _status.Text = "PID " + p.Pid + " vẫn còn sau SIGKILL (có thể đang kẹt ở trạng thái D chờ I/O của nhân)."; }
         }
 
         protected override void Dispose(bool disposing)

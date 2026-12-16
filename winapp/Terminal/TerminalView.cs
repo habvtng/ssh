@@ -17,10 +17,12 @@ namespace TreSSH.Term
         /// Số cột/dòng đổi do cửa sổ co giãn → báo server (window-change).
         public event Action<int, int> GridResized;
 
-        // Màu nền/chữ mặc định (tông tối).
-        static readonly Color DefFg = Color.FromArgb(0xD8, 0xD8, 0xD8);
-        static readonly Color DefBg = Color.FromArgb(0x16, 0x16, 0x1A);
-        static readonly Color SelBg = Color.FromArgb(0x3A, 0x5A, 0x8C);
+        // Màu nền/chữ mặc định, con trỏ, vùng chọn — lấy từ bảng màu terminal đang chọn (Cài đặt → Giao diện).
+        Color DefFg = Color.FromArgb(0xD8, 0xD8, 0xD8);
+        Color DefBg = Color.FromArgb(0x16, 0x16, 0x1A);
+        Color SelBg = Color.FromArgb(0x3A, 0x5A, 0x8C);
+        Color CurC = Color.FromArgb(0xD8, 0xD8, 0xD8);
+        int[] _pal;                      // bảng ANSI mà các ô trên màn hình này đang dùng (để đổi màu chữ đã in khi đổi theme)
 
         Font _font, _fontBold;
         int _cw = 8, _ch = 16;
@@ -38,6 +40,7 @@ namespace TreSSH.Term
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable |
                      ControlStyles.ResizeRedraw, true);
             TabStop = true;
+            LoadTheme(ThemeManager.Terminal);
             BackColor = DefBg;
             Cursor = Cursors.IBeam;
             SetFont(11f);
@@ -51,10 +54,33 @@ namespace TreSSH.Term
                 if (rev != _paintedRevision) { Invalidate(); }
             };
             _tick.Start();
+            ThemeManager.TerminalChanged += OnThemeChanged;
         }
+
+        static Color Rgb(int v) { return Color.FromArgb(0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF); }
+
+        void LoadTheme(TerminalTheme t)
+        {
+            DefFg = Rgb(t.Foreground); DefBg = Rgb(t.Background); SelBg = Rgb(t.Selection); CurC = Rgb(t.Cursor);
+            _pal = (int[])t.Ansi.Clone();
+        }
+
+        /// Đổi bảng màu: nền/chữ/con trỏ/vùng chọn đổi ngay, chữ đã in bằng màu ANSI cũng đổi theo (kể cả lịch sử cuộn).
+        void OnThemeChanged(TerminalTheme t)
+        {
+            var old = _pal;
+            LoadTheme(t);
+            if (old != null && Screen != null) lock (Screen) Screen.RemapColors(old, _pal);
+            BackColor = DefBg;
+            Invalidate();
+        }
+
+        /// Màu nền hiện tại (test/kiểm tra).
+        internal Color CurrentBackground { get { return DefBg; } }
 
         protected override void Dispose(bool disposing)
         {
+            if (disposing) { ThemeManager.TerminalChanged -= OnThemeChanged; }
             if (disposing) { _tick.Stop(); _tick.Dispose(); if (_font != null) _font.Dispose(); if (_fontBold != null) _fontBold.Dispose(); }
             base.Dispose(disposing);
         }
@@ -137,8 +163,8 @@ namespace TreSSH.Term
                 if (_scrollOffset == 0 && Screen.CursorVisible)
                 {
                     var rc = new Rectangle(Screen.CursorX * _cw, Screen.CursorY * _ch, _cw, _ch);
-                    if (Focused) { using (var br = new SolidBrush(Color.FromArgb(200, DefFg))) g.FillRectangle(br, rc); }
-                    else { using (var pen = new Pen(DefFg)) g.DrawRectangle(pen, rc.X, rc.Y, rc.Width - 1, rc.Height - 1); }
+                    if (Focused) { using (var br = new SolidBrush(Color.FromArgb(200, CurC))) g.FillRectangle(br, rc); }
+                    else { using (var pen = new Pen(CurC)) g.DrawRectangle(pen, rc.X, rc.Y, rc.Width - 1, rc.Height - 1); }
                     if (Focused && Screen.CursorX < Screen.Cols)
                     {
                         var c = Screen.Line(Screen.CursorY)[Screen.CursorX];

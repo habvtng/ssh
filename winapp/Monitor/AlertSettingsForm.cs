@@ -25,6 +25,7 @@ namespace TreSSH.Monitor
 
         public AlertSettingsForm(AlertSettings s)
         {
+            Load += (s_, e_) => ThemeManager.Attach(this);   // màu Sáng/Tối theo cài đặt
             Text = "Cảnh báo vượt ngưỡng";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterParent;

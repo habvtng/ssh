@@ -22,6 +22,7 @@ namespace TreSSH
 
         public HostDialog(HostInfo edit)
         {
+            Load += (s_, e_) => ThemeManager.Attach(this);   // màu Sáng/Tối theo cài đặt
             Text = edit == null ? "Thêm server" : "Sửa server";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterParent;
@@ -116,6 +117,7 @@ namespace TreSSH
 
         public HostsForm(List<HostInfo> hosts)
         {
+            Load += (s_, e_) => ThemeManager.Attach(this);   // màu Sáng/Tối theo cài đặt
             Hosts = hosts;
             Text = "Quản lý server";
             StartPosition = FormStartPosition.CenterParent;

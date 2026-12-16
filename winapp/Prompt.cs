@@ -11,6 +11,7 @@ namespace TreSSH
 
         PromptForm(string title, string label, string initial)
         {
+            Load += (s_, e_) => ThemeManager.Attach(this);   // màu Sáng/Tối theo cài đặt
             Text = title;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterParent;

@@ -44,6 +44,18 @@ Mở được **nhiều phiên cùng lúc**, kể cả nhiều phiên tới cùn
 Chạy được vim / nano / htop / less / tmux (màn hình phụ, 256 màu + truecolor, phím mũi tên application mode,
 bracketed paste, đổi cỡ cửa sổ báo tới server). Gõ tiếng Việt qua Unikey/EVKey hoạt động như thường.
 
+### Giao diện: Sáng / Tối + bảng màu terminal
+
+Menu **Cài đặt → Giao diện…** (`Ctrl+,`). Chọn là **áp dụng ngay** và được nhớ (`%APPDATA%\TreSSH\settings.json`).
+
+- **Chế độ:** Theo hệ thống (tự đổi Sáng/Tối theo Windows) · Sáng · Tối. Bản Tối đổi cả thanh tiêu đề, menu, thanh công cụ, ô nhập, danh sách,
+  thanh cuộn (Windows 10 1809+; bản cũ hơn chỉ đổi phần còn lại), tab, thẻ giám sát. Thanh điều hướng dọc bên trái luôn tối.
+  Hộp thoại hệ thống (`MessageBox` hỏi xác nhận) vẫn theo giao diện Sáng của Windows — WinForms không đổi màu được.
+- **Bảng màu terminal:** Mặc định, Campbell, Dracula, Solarized Dark/Light, One Dark, Nord, Gruvbox Dark, Tomorrow Night (có xem trước).
+  Đổi là terminal đang mở đổi ngay — **kể cả chữ đã in** bằng màu ANSI (cả trong lịch sử cuộn); không mất phiên.
+- Cách làm: `ThemeManager` đổi màu theo *ngữ nghĩa* — chỉ đổi những màu đang là màu hệ thống/màu theme (nền, chữ, chữ mờ, lỗi/cảnh báo/ổn…), còn màu
+  riêng của từng control được giữ; control sinh ra sau (tab mới) tự được áp.
+
 ### Giám sát CPU / RAM / mạng / đĩa I/O
 
 Bấm **Giám sát** ở thanh bên (hoặc *Server → Giám sát CPU / RAM*) → tab 📊 hiện một **thẻ cho mỗi server**:

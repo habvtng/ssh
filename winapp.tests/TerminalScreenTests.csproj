@@ -21,6 +21,8 @@
     <Compile Include="../winapp/Terminal/TerminalScreen.cs" />
     <Compile Include="../winapp/Terminal/TermSession.cs" />
     <Compile Include="../winapp/Terminal/TermNaming.cs" />
+    <Compile Include="../winapp/Themes.cs" />
+    <Compile Include="../winapp/AppSettings.cs" />
     <Compile Include="../winapp/Monitor/MetricsParser.cs" />
     <Compile Include="../winapp/Monitor/MetricsPoller.cs" />
     <Compile Include="../winapp/Monitor/AlertEngine.cs" />

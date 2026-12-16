@@ -90,8 +90,10 @@ namespace TreSSH
             var mTab = new ToolStripMenuItem("&Tab");
             mTab.DropDownItems.Add(new ToolStripMenuItem("Phiên terminal mới tới server đang chọn", null, (s, e) => OpenTerminalForSelected()) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.T });
             mTab.DropDownItems.Add(new ToolStripMenuItem("Đóng tab hiện tại", null, (s, e) => { var t = _sec[_current].Tabs; if (t != null) RequestClose(t.SelectedTab); }) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.W });
+            var mSettings = new ToolStripMenuItem("&Cài đặt");
+            mSettings.DropDownItems.Add(new ToolStripMenuItem("Giao diện (Sáng/Tối, màu terminal)…", null, (s, e) => ShowSettings()) { ShortcutKeys = Keys.Control | Keys.Oemcomma });
             var mHelp = new ToolStripMenuItem("&Trợ giúp", null, (s, e) => ShowHelp());
-            menu.Items.AddRange(new ToolStripItem[] { mServer, mTab, mHelp });
+            menu.Items.AddRange(new ToolStripItem[] { mServer, mTab, mSettings, mHelp });
 
             // ----- Các mục -----
             BuildSection(Section.Terminal, "⌨  Terminal", "Mở terminal", true,
@@ -122,7 +124,7 @@ namespace TreSSH
             _fileSplit = split;
 
             // ----- Thanh điều hướng dọc -----
-            var rail = new Panel { Dock = DockStyle.Left, Width = 140, BackColor = NavBack };
+            var rail = new Panel { Dock = DockStyle.Left, Width = 140, BackColor = NavBack, Tag = ThemeManager.Skip };   // thanh điều hướng luôn tối, có màu riêng
             var order = new[] { Section.Terminal, Section.Monitor, Section.Process, Section.Log, Section.Docker, Section.File };
             // Add theo thứ tự ngược vì Dock.Top xếp control thêm SAU lên trên.
             var serverBtn = MakeNavButton("🖥  Server", null);
@@ -193,6 +195,21 @@ namespace TreSSH
             Controls.Add(menu);
             MainMenuStrip = menu;
             ShowSection(Section.Terminal);
+            ThemeManager.Attach(this);
+        }
+
+        void ShowSettings()
+        {
+            using (var f = new SettingsForm()) f.ShowDialog(this);
+        }
+
+        internal void ShowSettingsForTest(Action<SettingsForm> inspect)
+        {
+            using (var f = new SettingsForm())
+            {
+                f.Shown += (s, e) => { try { inspect(f); } finally { f.Close(); } };
+                f.ShowDialog(this);
+            }
         }
 
         static Button MakeNavButton(string text, object unused)
@@ -726,6 +743,7 @@ namespace TreSSH
         }
 
         internal void RequestCloseForTest(TabPage p) { RequestClose(p); }
+        internal TerminalView TerminalViewAt(int i) { return TermOf(TerminalTabs.TabPages[i]).Term.View; }
         internal TermState TermStateAt(int i) { return TermOf(TerminalTabs.TabPages[i]).Term.State; }
         internal void DebugSetStateAt(int i, TermState st) { TermOf(TerminalTabs.TabPages[i]).Term.DebugSetState(st); }
         internal void CloseOthersForTest(TabPage keep) { CloseOtherTerminals(keep); }

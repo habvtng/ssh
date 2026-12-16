@@ -536,6 +536,40 @@ namespace TreSSH.Term
             0x6E6E6E, 0xFF5C57, 0x5AF78E, 0xF3F99D, 0x57C7FF, 0xD57BFF, 0x9AEDFE, 0xFFFFFF,
         };
 
+        /// Đặt 16 màu ANSI (theme terminal). Mảng dùng chung cho mọi màn hình nên theme là cài đặt TOÀN APP.
+        public static void SetPalette(int[] ansi)
+        {
+            if (ansi == null || ansi.Length < 16) return;
+            for (int i = 0; i < 16; i++) Palette[i] = ansi[i];
+        }
+
+        /// Đổi các ô đã in bằng màu ANSI cũ sang màu mới (khớp đúng giá trị RGB cũ) — để đổi theme thì chữ đã có trên màn
+        /// và trong lịch sử cuộn cũng đổi màu theo, không chỉ chữ in sau đó. Gọi trong lock(Screen).
+        public void RemapColors(int[] oldPal, int[] newPal)
+        {
+            var map = new System.Collections.Generic.Dictionary<int, int>();
+            for (int i = 0; i < 16; i++) if (oldPal[i] != newPal[i] && !map.ContainsKey(oldPal[i])) map[oldPal[i]] = newPal[i];
+            if (map.Count == 0) return;
+            Action<Cell[]> fix = arr =>
+            {
+                for (int i = 0; i < arr.Length; i++)
+                {
+                    var c = arr[i]; int v;
+                    bool ch = false;
+                    if (c.Fg >= 0 && map.TryGetValue(c.Fg, out v)) { c.Fg = v; ch = true; }
+                    if (c.Bg >= 0 && map.TryGetValue(c.Bg, out v)) { c.Bg = v; ch = true; }
+                    if (ch) arr[i] = c;
+                }
+            };
+            fix(_cells);
+            if (_mainSaved != null) fix(_mainSaved);
+            foreach (var l in _scroll) fix(l);
+            int nv;
+            if (_fg >= 0 && map.TryGetValue(_fg, out nv)) _fg = nv;
+            if (_bg >= 0 && map.TryGetValue(_bg, out nv)) _bg = nv;
+            Revision++;
+        }
+
         public static int Xterm256(int n)
         {
             if (n < 16) return Palette[n];

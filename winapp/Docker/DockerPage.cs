@@ -78,7 +78,10 @@ namespace TreSSH.Docker
             return lv;
         }
 
-        static readonly Color Gray = Color.FromArgb(0x80, 0x80, 0x88), Orange = Color.FromArgb(0xB0, 0x60, 0x00), Red = Color.FromArgb(0xB0, 0x20, 0x20), Green = Color.FromArgb(0x1F, 0x7A, 0x34);
+        static Color Gray { get { return ThemeManager.Dim; } }
+        static Color Orange { get { return ThemeManager.Warn; } }
+        static Color Red { get { return ThemeManager.Err; } }
+        static Color Green { get { return ThemeManager.Ok; } }
 
         readonly string _server;
         readonly DockerClient _client;
@@ -302,7 +305,7 @@ namespace TreSSH.Docker
             _banner.Visible = false;
             _snap = snap;
             Rebuild();
-            _status.ForeColor = SystemColors.ControlText;
+            _status.ForeColor = ThemeManager.Text;
             _status.Text = _server + " · đã cập nhật lúc " + snap.At.ToString("HH:mm:ss");
         }
 
@@ -352,7 +355,7 @@ namespace TreSSH.Docker
         {
             if (_busy || _client == null) return;
             _busy = true;
-            _status.ForeColor = SystemColors.ControlText;
+            _status.ForeColor = ThemeManager.Text;
             _status.Text = busyText;
             try
             {

@@ -9,8 +9,8 @@ namespace TreSSH
 {
     public static class TabStrip
     {
-        static readonly Color Accent = Color.FromArgb(0x2F, 0x6F, 0xE0);
-        static readonly Color IdleBack = Color.FromArgb(0xE9, 0xEB, 0xEE);
+        static Color Accent { get { return ThemeManager.Accent; } }
+        static Color IdleBack { get { return ThemeManager.TabIdle; } }
 
         public static Rectangle CloseRect(Rectangle tab)
         {
@@ -66,7 +66,7 @@ namespace TreSSH
             bool sel = index == tabs.SelectedIndex;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            using (var b = new SolidBrush(sel ? SystemColors.Window : IdleBack)) g.FillRectangle(b, r);
+            using (var b = new SolidBrush(sel ? ThemeManager.Surface : IdleBack)) g.FillRectangle(b, r);
             if (sel) using (var b = new SolidBrush(Accent)) g.FillRectangle(b, r.Left, r.Top, r.Width, 2);
 
             int textLeft = r.Left + 8;
@@ -78,11 +78,11 @@ namespace TreSSH
             }
             var cr = CloseRect(r);
             var tr = new Rectangle(textLeft, r.Top, Math.Max(10, cr.Left - 2 - textLeft), r.Height);
-            TextRenderer.DrawText(g, page.Text, tabs.Font, tr, SystemColors.ControlText,
+            TextRenderer.DrawText(g, page.Text, tabs.Font, tr, ThemeManager.Text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
             if (closeHover) using (var b = new SolidBrush(Color.FromArgb(0xD9, 0x53, 0x4F))) g.FillEllipse(b, cr);
-            using (var pen = new Pen(closeHover ? Color.White : Color.FromArgb(0x70, 0x70, 0x70), 1.6f))
+            using (var pen = new Pen(closeHover ? Color.White : ThemeManager.TextDim, 1.6f))
             {
                 int x = cr.Left + 4, y = cr.Top + 4, d = 6;
                 g.DrawLine(pen, x, y, x + d, y + d);

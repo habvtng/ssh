@@ -26,6 +26,7 @@ namespace TreSSH
             Application.ThreadException += (s, e) => Report(e.Exception);
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Report(e.ExceptionObject as Exception);
 
+            ThemeManager.Initialize();       // đọc cài đặt giao diện (Sáng/Tối, bảng màu terminal) trước khi tạo cửa sổ
             Application.Run(new MainForm());
             return 0;
         }
@@ -48,6 +49,7 @@ namespace TreSSH
 
         static void Save(System.Windows.Forms.Control c, string dir, string name)
         {
+            ThemeManager.ApplyAll(c);       // control dựng rời (không nằm trong form) cũng theo giao diện Sáng/Tối hiện tại
             using (var bmp = new System.Drawing.Bitmap(c.Width, c.Height))
             {
                 c.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, c.Width, c.Height));
@@ -56,7 +58,24 @@ namespace TreSSH
             Console.WriteLine("đã xuất " + name + " (" + c.Width + "x" + c.Height + ")");
         }
 
+        /// Xuất ảnh giao diện ở chế độ Sáng (thư mục dir) rồi chế độ Tối + bảng màu Dracula (dir/toi).
         static int RenderPreview(string dir)
+        {
+            var tmpSet = Path.Combine(Path.GetTempPath(), "tressh-prevset-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(tmpSet);
+            HostStore.DirOverride = tmpSet;            // KHÔNG đụng settings.json thật
+            try
+            {
+                ThemeManager.SetAppearance(AppearanceMode.Light, false); ThemeManager.SetTerminalTheme("default", false);
+                int rc = RenderPreviewOnce(dir);
+                if (rc != 0) return rc;
+                ThemeManager.SetAppearance(AppearanceMode.Dark, false); ThemeManager.SetTerminalTheme("dracula", false);
+                return RenderPreviewOnce(Path.Combine(dir, "toi"));
+            }
+            finally { HostStore.DirOverride = null; try { Directory.Delete(tmpSet, true); } catch { } }
+        }
+
+        static int RenderPreviewOnce(string dir)
         {
             try
             {
@@ -177,6 +196,12 @@ namespace TreSSH
                         Application.DoEvents(); mf.PerformLayout();
                         Save(mf, dir, "7-terminal-nhieu-phien.png");
                         for (int k = 0; k < 4; k++) mf.DebugSetStateAt(k, Term.TermState.Ended);   // khỏi hỏi xác nhận khi đóng form
+                    }
+                    using (var sf = new SettingsForm())
+                    {
+                        sf.StartPosition = FormStartPosition.Manual; sf.Location = new System.Drawing.Point(-5000, -5000); sf.ShowInTaskbar = false;
+                        sf.Show(); Application.DoEvents();
+                        Save(sf, dir, "8-cai-dat.png");
                     }
                 }
                 finally { HostStore.DirOverride = null; try { Directory.Delete(tmpData, true); } catch { } }
@@ -685,6 +710,101 @@ namespace TreSSH
                     }
                 }
                 finally { HostStore.DirOverride = null; try { Directory.Delete(tmpTerm, true); } catch { } }
+
+                // ---- Giao diện Sáng/Tối + bảng màu terminal ----
+                var tmpTheme = Path.Combine(Path.GetTempPath(), "tressh-theme-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                Directory.CreateDirectory(tmpTheme);
+                HostStore.DirOverride = tmpTheme;
+                try
+                {
+                    HostStore.Save(new System.Collections.Generic.List<HostInfo> { new HostInfo { Label = "srv-th", Host = "127.0.0.1", Port = 1, Username = "root", PasswordEnc = Secret.Protect("x") } });
+                    Func<int, System.Drawing.Color> col = v => System.Drawing.Color.FromArgb(0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+                    Func<System.Drawing.Color, System.Drawing.Color, int> dist = (a, b) => Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B);
+                    ThemeManager.SetAppearance(AppearanceMode.Dark, false);
+                    using (var mf = new MainForm())
+                    {
+                        mf.StartPosition = FormStartPosition.Manual; mf.Location = new System.Drawing.Point(-5000, -5000); mf.ShowInTaskbar = false;
+                        mf.Size = new System.Drawing.Size(1100, 650);
+                        mf.Show(); Application.DoEvents();
+                        mf.ConfirmKill = msg => true;
+                        mf.Show(Section.Terminal); mf.SelectServer(0);
+                        var th = (HostInfo)((ListBox)mf.ServerListControl).Items[0];
+                        mf.OpenTerminalForTest(th);
+                        Application.DoEvents();
+                        var D = UiColors.DarkTheme;
+                        Expect(mf.BackColor == col(D.Back), "tối: nền cửa sổ chính là màu nền giao diện tối (" + mf.BackColor.Name + ")");
+                        var lbx = (ListBox)mf.ServerListControl;
+                        Expect(lbx.BackColor == col(D.Surface) && lbx.ForeColor == col(D.Text), "tối: danh sách server nền tối, chữ sáng");
+                        var rail = FindAll<Panel>(mf).First(pn => pn.Width == 140 && pn.Dock == DockStyle.Left);
+                        Expect(rail.BackColor == System.Drawing.Color.FromArgb(0x2B, 0x2D, 0x33), "tối: thanh điều hướng dọc giữ màu riêng (không bị đổi)");
+                        var btnOpen = FindAll<Button>(mf).First(b => b.Text == "Mở terminal");
+                        Expect(btnOpen.FlatStyle == FlatStyle.Flat && btnOpen.BackColor == col(D.ButtonBack) && btnOpen.ForeColor == col(D.Text), "tối: nút thường đổi sang kiểu phẳng tối, chữ sáng");
+                        Expect(ToolStripManager.Renderer.GetType().Name == "ThemedRenderer", "tối: menu/thanh công cụ dùng renderer tối");
+                        // Tab: nền tab đang chọn là màu 'Surface' tối; chữ tab sáng
+                        var tabs = mf.TerminalTabs;
+                        Application.DoEvents(); mf.PerformLayout();
+                        using (var bmp = new System.Drawing.Bitmap(tabs.Width, tabs.Height))
+                        {
+                            tabs.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, tabs.Width, tabs.Height));
+                            var r0 = tabs.GetTabRect(0);
+                            var px = bmp.GetPixel(r0.Left + r0.Width / 2, r0.Bottom - 3);
+                            Expect(dist(px, col(D.Surface)) < 24, "tối: tab đang chọn vẽ nền tối (" + px.R + "," + px.G + "," + px.B + ")");
+                            int light = 0;
+                            for (int yy = r0.Top + 4; yy < r0.Bottom - 4; yy++) for (int xx = r0.Left + 24; xx < r0.Right - 26; xx++) { var q = bmp.GetPixel(xx, yy); if (q.R > 150 && q.G > 150 && q.B > 150) light++; }
+                            Expect(light > 30, "tối: chữ trên tab vẽ màu sáng (" + light + " điểm ảnh sáng)");
+                        }
+                        // Terminal: đổi bảng màu → nền + chữ đã in đổi theo
+                        var tv = mf.TerminalViewAt(0);
+                        tv.Print("\u001b[31mDO\u001b[0m binh thuong\r\n");
+                        Expect(tv.CurrentBackground == col(TerminalTheme.All[0].Background), "terminal: theme Mặc định → nền " + tv.CurrentBackground.Name);
+                        ThemeManager.SetTerminalTheme("dracula", false);
+                        var dr = TerminalTheme.Find("dracula");
+                        Expect(tv.CurrentBackground == col(dr.Background) && tv.BackColor == col(dr.Background), "terminal: chọn Dracula → nền đổi ngay (" + tv.CurrentBackground.Name + ")");
+                        int redNow; lock (tv.Screen) { redNow = -2; for (int y = 0; y < tv.Screen.Rows && redNow == -2; y++) { var ln = tv.Screen.Line(y); for (int x = 0; x < ln.Length; x++) if (ln[x].Ch == 'D') { redNow = ln[x].Fg; break; } } }
+                        Expect(redNow == dr.Ansi[1], "terminal: chữ ĐÃ in bằng màu đỏ ANSI đổi sang màu đỏ của Dracula (" + redNow.ToString("X6") + ")");
+                        Expect(Term.TerminalScreen.Palette[1] == dr.Ansi[1], "terminal: bảng màu dùng chung cập nhật cho chữ in sau đó");
+                        // Cài đặt: hộp thoại phản ánh trạng thái hiện tại và áp ngay khi chọn
+                        mf.ShowSettingsForTest(sf =>
+                        {
+                            Expect(sf.DarkRadio.Checked && !sf.SystemRadio.Checked, "cài đặt: nút 'Tối' đang được chọn");
+                            Expect(sf.ThemeList.SelectedIndex == TerminalTheme.All.FindIndex(t => t.Id == "dracula") && sf.Preview.Theme.Id == "dracula", "cài đặt: danh sách + xem trước đang ở Dracula");
+                            int nord = TerminalTheme.All.FindIndex(t => t.Id == "nord");
+                            sf.ThemeList.SelectedIndex = nord;
+                            Expect(ThemeManager.Terminal.Id == "nord" && sf.Preview.Theme.Id == "nord" && tv.CurrentBackground == col(TerminalTheme.Find("nord").Background), "cài đặt: chọn Nord → terminal đang mở đổi màu ngay");
+                            Expect(ThemeManager.Settings.TerminalTheme == "nord", "cài đặt: lưu lựa chọn");
+                            Expect(sf.BackColor == col(D.Back), "cài đặt: hộp thoại cũng theo giao diện tối");
+                            Expect(FindClipped(sf).Count == 0, "cài đặt: hộp thoại không bị cắt" + (FindClipped(sf).Count > 0 ? ": " + string.Join(" | ", FindClipped(sf)) : ""));
+                        });
+                        // Quay lại Sáng: màu hệ thống trở lại, nút về kiểu chuẩn
+                        ThemeManager.SetAppearance(AppearanceMode.Light, false);
+                        Application.DoEvents();
+                        Expect(mf.BackColor == System.Drawing.SystemColors.Control, "sáng: nền cửa sổ về màu hệ thống (" + mf.BackColor.Name + ")");
+                        Expect(lbx.BackColor == System.Drawing.SystemColors.Window && lbx.ForeColor == System.Drawing.SystemColors.ControlText, "sáng: danh sách server về nền trắng, chữ đen");
+                        Expect(btnOpen.FlatStyle == FlatStyle.Standard, "sáng: nút thường về kiểu chuẩn của Windows");
+                        // Chuyển lại tối rồi sáng nhiều lần không làm kẹt màu
+                        ThemeManager.SetAppearance(AppearanceMode.Dark, false); ThemeManager.SetAppearance(AppearanceMode.Light, false);
+                        Expect(mf.BackColor == System.Drawing.SystemColors.Control && lbx.BackColor == System.Drawing.SystemColors.Window, "sáng↔tối nhiều lần: không kẹt màu");
+                        ThemeManager.SetAppearance(AppearanceMode.Dark, false);
+                        var bad = FindClipped(mf);
+                        Expect(bad.Count == 0, "tối: cửa sổ chính không bị cắt" + (bad.Count > 0 ? ": " + string.Join(" | ", bad) : ""));
+                        // Thẻ giám sát vẽ nền tối
+                        using (var card = new Monitor.MetricCard("srv-th"))
+                        {
+                            card.CreateControl(); card.Apply(metric(20));
+                            using (var bmp = new System.Drawing.Bitmap(card.Width, card.Height))
+                            {
+                                card.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, card.Width, card.Height));
+                                int ok = 0, total = 0;
+                                for (int xx = 10; xx < card.Width - 10; xx += 4) { total++; if (dist(bmp.GetPixel(xx, card.Height - 6), col(D.Surface)) < 12) ok++; }
+                                Expect(ok * 2 > total, "tối: thẻ giám sát vẽ nền tối (" + ok + "/" + total + " điểm mẫu)");
+                            }
+                        }
+                        ThemeManager.SetAppearance(AppearanceMode.Light, false);
+                        ThemeManager.SetTerminalTheme("default", false);
+                        mf.DebugSetStateAt(0, Term.TermState.Ended);
+                    }
+                }
+                finally { ThemeManager.SetAppearance(AppearanceMode.Light, false); ThemeManager.SetTerminalTheme("default", false); HostStore.DirOverride = null; try { Directory.Delete(tmpTheme, true); } catch { } }
 
                 // ---- Cảnh báo: thẻ đỏ khi có cảnh báo ----
                 Func<bool, int> redBorder = withAlert =>

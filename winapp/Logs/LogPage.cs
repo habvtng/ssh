@@ -60,10 +60,10 @@ namespace TreSSH.Logs
         Font _font, _fontSys;
         int _charW = 7;
 
-        static readonly Color ErrC = Color.FromArgb(0xB0, 0x20, 0x20);
-        static readonly Color WarnC = Color.FromArgb(0xB0, 0x60, 0x00);
-        static readonly Color DbgC = Color.FromArgb(0x80, 0x80, 0x88);
-        static readonly Color SysC = Color.FromArgb(0x30, 0x60, 0xA8);
+        static Color ErrC { get { return ThemeManager.Err; } }
+        static Color WarnC { get { return ThemeManager.Warn; } }
+        static Color DbgC { get { return ThemeManager.Dim; } }
+        static Color SysC { get { return ThemeManager.Info; } }
 
         // Để selftest CI kiểm tra.
         internal ListView List { get { return _lv; } }
@@ -341,7 +341,7 @@ namespace TreSSH.Logs
             if (_pause.Checked) sb.Append(" · ĐANG TẠM DỪNG" + (_queued > 0 ? " (" + _queued + " dòng chờ)" : ""));
             if (_dropped > 0) sb.Append(" · đã bỏ " + _dropped + " dòng cũ do tràn");
             if (_filterError != null) { _status.ForeColor = ErrC; sb.Append(" · regex sai: " + _filterError); }
-            else _status.ForeColor = (_state == LogState.Failed || _state == LogState.Reconnecting) ? ErrC : SystemColors.ControlText;
+            else _status.ForeColor = (_state == LogState.Failed || _state == LogState.Reconnecting) ? ErrC : ThemeManager.Text;
             _status.Text = sb.ToString();
         }
 
@@ -357,7 +357,7 @@ namespace TreSSH.Logs
                 Level = _level.SelectedIndex == 2 ? LevelFilter.ErrorOnly : (_level.SelectedIndex == 1 ? LevelFilter.WarnUp : LevelFilter.All)
             };
             _filterError = _buf.SetFilter(f);
-            _filter.BackColor = _filterError != null ? Color.FromArgb(0xFF, 0xE0, 0xE0) : SystemColors.Window;     // báo regex sai ngay trên ô nhập
+            _filter.BackColor = _filterError != null ? (ThemeManager.IsDark ? Color.FromArgb(0x5A, 0x2A, 0x2A) : Color.FromArgb(0xFF, 0xE0, 0xE0)) : ThemeManager.Surface;     // báo regex sai ngay trên ô nhập
             RefreshList();
         }
 

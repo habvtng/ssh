@@ -26,8 +26,8 @@ namespace TreSSH.Monitor
         static readonly Color Up = Color.FromArgb(0xA3, 0x47, 0xBA);       // ↑ gửi
         static readonly Color Read = Color.FromArgb(0x2A, 0x9D, 0x8F);     // đọc đĩa (xanh ngọc)
         static readonly Color Write = Color.FromArgb(0xE7, 0x6F, 0x51);    // ghi đĩa (cam san hô)
-        static readonly Color Track = Color.FromArgb(0xE4, 0xE4, 0xE8);
-        static readonly Color ChartBg = Color.FromArgb(0xF4, 0xF4, 0xF7);
+        static Color Track { get { return ThemeManager.TrackC; } }
+        static Color ChartBg { get { return ThemeManager.ChartBgC; } }
 
         public MetricCard(string title)
         {
@@ -36,7 +36,7 @@ namespace TreSSH.Monitor
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             Size = new Size(380, 330);
             Margin = new Padding(8);
-            BackColor = Color.White;
+            BackColor = ThemeManager.Surface;
         }
 
         /// Danh sách cảnh báo đang hiệu lực (rỗng = bình thường). Thẻ viền đỏ + nêu rõ từng cảnh báo.
@@ -151,22 +151,22 @@ namespace TreSSH.Monitor
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(BackColor);
             bool alarm = _alerts.Count > 0;
-            using (var pen = new Pen(alarm ? Red : Color.FromArgb(0xD0, 0xD0, 0xD8), alarm ? 3f : 1f))
+            using (var pen = new Pen(alarm ? Red : ThemeManager.Border, alarm ? 3f : 1f))
                 g.DrawRectangle(pen, alarm ? 1 : 0, alarm ? 1 : 0, alarm ? Width - 3 : Width - 1, alarm ? Height - 3 : Height - 1);
 
             const int pad = 12;
             int w = Width - pad * 2;
             using (var bold = new Font(Font, FontStyle.Bold))
             using (var small = new Font(Font.FontFamily, Font.Size - 0.5f))
-            using (var dim = new SolidBrush(Color.FromArgb(0x70, 0x70, 0x78)))
-            using (var ink = new SolidBrush(Color.FromArgb(0x20, 0x20, 0x28)))
+            using (var dim = new SolidBrush(ThemeManager.TextDim))
+            using (var ink = new SolidBrush(ThemeManager.Text))
             {
                 g.DrawString(_title, bold, ink, pad, 8);
 
                 // Trạng thái bên phải tiêu đề
                 bool online = _m != null && _m.Error == null && _m.HasData;
                 string state = alarm ? "⚠ cảnh báo" : (_waiting ? "đang đo…" : (online ? "● trực tuyến" : "● lỗi"));
-                var stateColor = alarm ? Red : (_waiting ? Color.Gray : (online ? Green : Red));
+                var stateColor = alarm ? Red : (_waiting ? ThemeManager.Dim : (online ? Green : Red));
                 var ssz = g.MeasureString(state, small);
                 using (var sb = new SolidBrush(stateColor)) g.DrawString(state, small, sb, Width - pad - ssz.Width, 10);
 
@@ -202,9 +202,9 @@ namespace TreSSH.Monitor
                 if (_m.HasNet)
                 {
                     nx = Seg(g, small, Down, "↓", nx, 144, 4);
-                    nx = Seg(g, small, Color.FromArgb(0x20, 0x20, 0x28), MetricFormat.Rate(_m.NetDown), nx, 144, 16);
+                    nx = Seg(g, small, ThemeManager.Text, MetricFormat.Rate(_m.NetDown), nx, 144, 16);
                     nx = Seg(g, small, Up, "↑", nx, 144, 4);
-                    Seg(g, small, Color.FromArgb(0x20, 0x20, 0x28), MetricFormat.Rate(_m.NetUp), nx, 144, 0);
+                    Seg(g, small, ThemeManager.Text, MetricFormat.Rate(_m.NetUp), nx, 144, 0);
                 }
                 else g.DrawString("—", small, dim, nx, 144);
                 double netMax = 0;
@@ -219,9 +219,9 @@ namespace TreSSH.Monitor
                 if (_m.HasIo)
                 {
                     dx = Seg(g, small, Read, "đọc", dx, 204, 4);
-                    dx = Seg(g, small, Color.FromArgb(0x20, 0x20, 0x28), MetricFormat.Rate(_m.IoRead), dx, 204, 16);
+                    dx = Seg(g, small, ThemeManager.Text, MetricFormat.Rate(_m.IoRead), dx, 204, 16);
                     dx = Seg(g, small, Write, "ghi", dx, 204, 4);
-                    Seg(g, small, Color.FromArgb(0x20, 0x20, 0x28), MetricFormat.Rate(_m.IoWrite), dx, 204, 0);
+                    Seg(g, small, ThemeManager.Text, MetricFormat.Rate(_m.IoWrite), dx, 204, 0);
                 }
                 else g.DrawString("—", small, dim, dx, 204);
                 double ioMax = 0;
@@ -314,7 +314,7 @@ namespace TreSSH.Monitor
                 flush();
             }
 
-            using (var dim = new SolidBrush(Color.FromArgb(0x70, 0x70, 0x78)))
+            using (var dim = new SolidBrush(ThemeManager.TextDim))
             using (var bgBrush = new SolidBrush(ChartBg))
             {
                 if (!any)
@@ -330,7 +330,7 @@ namespace TreSSH.Monitor
                 if (hov.HasValue)
                 {
                     float hx = X(hov.Value.T);
-                    using (var pen = new Pen(Color.FromArgb(0x50, 0x50, 0x58), 1f) { DashStyle = DashStyle.Dash }) g.DrawLine(pen, hx, r.Top, hx, r.Bottom);
+                    using (var pen = new Pen(ThemeManager.TextDim, 1f) { DashStyle = DashStyle.Dash }) g.DrawLine(pen, hx, r.Top, hx, r.Bottom);
                     rightText = Readout(chartIndex);
                 }
 
@@ -345,7 +345,7 @@ namespace TreSSH.Monitor
                     var sz = g.MeasureString(rightText, small);
                     float tx = r.Right - sz.Width + 2;
                     g.FillRectangle(bgBrush, tx + 2, r.Top + 1, sz.Width - 4, sz.Height - 3);
-                    using (var ink = new SolidBrush(hov.HasValue ? Color.FromArgb(0x20, 0x20, 0x28) : Color.FromArgb(0x70, 0x70, 0x78)))
+                    using (var ink = new SolidBrush(hov.HasValue ? ThemeManager.Text : ThemeManager.TextDim))
                         g.DrawString(rightText, small, ink, tx, r.Top);
                 }
             }

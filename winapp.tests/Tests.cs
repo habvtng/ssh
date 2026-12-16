@@ -78,6 +78,7 @@ namespace TreSSH.Tests
             Modes();
             Metrics();
             TermNames();
+            ThemeTests();
             Alerts();
             Processes();
             History();
@@ -252,6 +253,76 @@ namespace TreSSH.Tests
             Check(t.BracketedPaste, "CSI ?2004h bật bracketed paste");
             t.Feed("\u001b[?1l\u001b[?2004l");
             Check(!t.AppCursorKeys && !t.BracketedPaste, "CSI ?..l tắt lại");
+        }
+
+        static void ThemeTests()
+        {
+            Check(TerminalTheme.All.Count == 9 && TerminalTheme.All[0].Id == TerminalTheme.DefaultId, "9 theme terminal, theme đầu là mặc định");
+            Check(TerminalTheme.All.Select(t => t.Id).Distinct().Count() == TerminalTheme.All.Count, "id theme terminal không trùng");
+            Check(TerminalTheme.Find("lạ").Id == "default" && TerminalTheme.Find("dracula").Name == "Dracula", "Find: id lạ → mặc định");
+            foreach (var t in TerminalTheme.All)
+            {
+                Check(t.Ansi.Length == 16, t.Name + ": đủ 16 màu ANSI");
+                Check(t.Ansi.All(v => v >= 0 && v <= 0xFFFFFF) && t.Background <= 0xFFFFFF, t.Name + ": giá trị màu hợp lệ");
+                double c = ColorMath.Contrast(t.Foreground, t.Background);
+                Check(c >= 4.0, t.Name + ": chữ/nền tương phản ≥ 4", c.ToString("0.0"));
+                double worst = Enumerable.Range(1, 6).Min(i => ColorMath.Contrast(t.Ansi[i], t.Background));
+                Check(worst >= 1.8, t.Name + ": 6 màu ANSI chính đọc được trên nền (≥ 1.8)", worst.ToString("0.0"));
+                Check(ColorMath.Contrast(t.Cursor, t.Background) >= 2.5 && ColorMath.Contrast(t.Selection, t.Background) >= 1.1, t.Name + ": con trỏ/vùng chọn phân biệt được nền");
+            }
+            Check(TerminalTheme.Find("solarized-light").IsDark == false && TerminalTheme.Find("dracula").IsDark, "IsDark: Solarized Light sáng, Dracula tối");
+            Check(TerminalTheme.All[0].Ansi.SequenceEqual(TerminalScreen.Palette), "theme Mặc định trùng bảng màu ANSI gốc của app");
+
+            foreach (var ui in new[] { UiColors.Light, UiColors.DarkTheme })
+            {
+                string n = ui.Dark ? "giao diện tối" : "giao diện sáng";
+                Check(ColorMath.Contrast(ui.Text, ui.Back) >= 7 && ColorMath.Contrast(ui.Text, ui.Surface) >= 7, n + ": chữ/nền tương phản ≥ 7");
+                Check(ColorMath.Contrast(ui.TextDim, ui.Back) >= 3.5 && ColorMath.Contrast(ui.TextDim, ui.Surface) >= 3.5, n + ": chữ mờ đọc được (≥ 3.5)");
+                foreach (var sem in ui.Semantic)
+                    Check(ColorMath.Contrast(sem, ui.Back) >= 3.0 && ColorMath.Contrast(sem, ui.Surface) >= 3.0, n + ": màu ngữ nghĩa #" + sem.ToString("X6") + " đọc được trên nền (≥ 3)");
+                Check(ColorMath.Contrast(ui.SelText, ui.SelBack) >= 4.5, n + ": chữ trên vùng chọn ≥ 4.5");
+                Check(ColorMath.Contrast(ui.Border, ui.Back) >= 1.3 && ColorMath.Contrast(ui.Track, ui.ChartBg) >= 1.05, n + ": viền/thanh nền phân biệt được");
+            }
+            Check(UiColors.Light.Dark == false && UiColors.DarkTheme.Dark, "cờ Dark đúng");
+            Check(ColorMath.Contrast(0x000000, 0xFFFFFF) > 20.9 && Math.Abs(ColorMath.Contrast(0x777777, 0x777777) - 1) < 1e-9, "ColorMath.Contrast đen/trắng = 21, giống nhau = 1");
+
+            // Cài đặt: lưu/đọc, tệp thiếu/hỏng/giá trị lạ → mặc định
+            var tmp = Path.Combine(Path.GetTempPath(), "tressh-settings-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(tmp);
+            HostStore.DirOverride = tmp;
+            try
+            {
+                var d = AppSettings.Load();
+                Check(d.Appearance == AppearanceMode.System && d.TerminalTheme == "default", "chưa có settings.json → mặc định");
+                new AppSettings { Appearance = AppearanceMode.Dark, TerminalTheme = "nord" }.Save();
+                var r = AppSettings.Load();
+                Check(r.Appearance == AppearanceMode.Dark && r.TerminalTheme == "nord", "lưu rồi đọc lại đúng");
+                Check(!File.Exists(Path.Combine(tmp, "settings.json.tmp")), "không để lại tệp tạm");
+                File.WriteAllText(Path.Combine(tmp, "settings.json"), "{ không phải json");
+                Check(AppSettings.Load().TerminalTheme == "default", "tệp hỏng → mặc định, không ném lỗi");
+                File.WriteAllText(Path.Combine(tmp, "settings.json"), "{\"Appearance\": 99, \"TerminalTheme\": \"không-có\"}");
+                var bad = AppSettings.Load();
+                Check(bad.Appearance == AppearanceMode.System && bad.TerminalTheme == "default", "giá trị lạ → mặc định");
+            }
+            finally { HostStore.DirOverride = null; try { Directory.Delete(tmp, true); } catch { } }
+
+            // Đổi theme thì chữ đã in (kể cả trong scrollback) đổi màu theo; màu mặc định (-1) và màu truecolor khác giữ nguyên
+            var oldPal = (int[])TerminalScreen.Palette.Clone();
+            try
+            {
+                var scr = new TerminalScreen(10, 2);
+                scr.Feed("\u001b[31mR\u001b[0m\u001b[38;2;1;2;3mT\u001b[0mD\r\nx\r\ny\r\nz");      // dòng đầu trôi vào scrollback
+                var dr = TerminalTheme.Find("dracula");
+                TerminalScreen.SetPalette(dr.Ansi);
+                scr.RemapColors(oldPal, dr.Ansi);
+                var first = scr.Line(-scr.ScrollbackCount);
+                Check(scr.ScrollbackCount >= 1 && first[0].Fg == dr.Ansi[1], "chữ đỏ trong scrollback đổi sang màu đỏ của theme mới", first[0].Fg.ToString("X6"));
+                Check(first[1].Fg == 0x010203 && first[2].Fg == TerminalScreen.DefaultColor, "màu truecolor và màu mặc định giữ nguyên");
+                scr.Feed("\u001b[31mQ");
+                var line = scr.Line(1);
+                Check(line.Any(cc => cc.Ch == 'Q' && cc.Fg == dr.Ansi[1]), "chữ in SAU khi đổi theme dùng màu mới");
+            }
+            finally { TerminalScreen.SetPalette(oldPal); }
         }
 
         static void TermNames()
