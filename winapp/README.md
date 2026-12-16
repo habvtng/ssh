@@ -7,11 +7,31 @@ Dành cho **Windows đời cũ** (Windows 8 / Server 2012 trở lên), nơi bả
 | Giao diện | WebView2 (Edge) | WinForms — vẽ bằng Win32 có sẵn |
 | Runtime cần có | WebView2 Runtime + UCRT | **.NET Framework 4.5 — có sẵn trong Windows 8/Server 2012** |
 | Kích thước | ~416 MB (kèm WebView2 offline) | **1.7 MB, một file .exe** |
-| Tính năng | đủ (kèm terminal SSH) | quản lý server + duyệt/copy file (SFTP). **Chưa có terminal** |
+| Tính năng | đủ (terminal, SFTP, snippet…) | **terminal SSH** + quản lý server + duyệt/copy file (SFTP) |
 
 Không cần cài đặt: chép `TreSSH.exe` vào máy rồi chạy.
 
 ## Dùng thế nào
+
+Bố cục kiểu NeoServer: **thanh bên** liệt kê server, **tab** bên phải.
+
+### Terminal SSH
+
+**Nhấp đúp** một server ở thanh bên (hoặc chọn rồi bấm *Terminal*) → mở tab terminal mới, kết nối ngay.
+Mở được nhiều tab, kể cả nhiều phiên tới cùng một server. Đóng tab: chuột giữa hoặc chuột phải vào tiêu đề.
+
+| Thao tác | Phím |
+|---|---|
+| Copy / dán | `Ctrl+Shift+C` / `Ctrl+Shift+V` (hoặc `Ctrl+Insert` / `Shift+Insert`) |
+| Chuột phải | đang chọn chữ → copy; không thì → dán |
+| Xem lại lịch sử (5000 dòng) | lăn chuột, hoặc `Shift+PageUp/PageDown` |
+| Đổi cỡ chữ | `Ctrl` + lăn chuột, hoặc `Ctrl` `+` / `-` |
+| Mất kết nối | nhấn `Enter` để kết nối lại |
+
+Chạy được vim / nano / htop / less / tmux (màn hình phụ, 256 màu + truecolor, phím mũi tên application mode,
+bracketed paste, đổi cỡ cửa sổ báo tới server). Gõ tiếng Việt qua Unikey/EVKey hoạt động như thường.
+
+### Tab File (2 khung)
 
 1. **Server → Quản lý server**: thêm server (mật khẩu hoặc file private key + passphrase).
 2. Mỗi khung (trái/phải) chọn nguồn: **Máy này** hoặc một server.
@@ -40,6 +60,21 @@ cd winapp
 dotnet build -c Release        # → bin/Release/net45/TreSSH.exe
 ```
 
+### Kiểm thử
+
+```bash
+# 36 ca parser terminal (chạy được trên macOS/Linux, không cần server)
+dotnet run --project winapp.tests
+
+# 15 ca tích hợp với sshd THẬT: terminal (lệnh, màu, tiếng Việt, đổi cỡ cửa sổ, exit) + SFTP + copy 4 chiều
+docker run -d --name tre-sshd -p 2299:22 alpine:3.20 sh -c "apk add --no-cache openssh openssh-sftp-server bash >/dev/null \
+  && ssh-keygen -A >/dev/null && echo 'root:treTest123' | chpasswd \
+  && sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin yes/; s/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config \
+  && mkdir -p /srv/data/sub && echo hello > /srv/data/a.txt && exec /usr/sbin/sshd -D -e"
+dotnet run --project winapp.tests -- --integration 127.0.0.1 2299 root treTest123 /srv/data
+docker rm -f tre-sshd
+```
+
 CI: [`.github/workflows/windows-csharp.yml`](../.github/workflows/windows-csharp.yml) build trên
 `windows-latest`, tự kiểm tra `.exe` chạy độc lập (`--selftest`) rồi đưa lên artifact
 `tre-ssh-winforms`; push tag `v*` thì lên Releases.
@@ -53,5 +88,15 @@ CI: [`.github/workflows/windows-csharp.yml`](../.github/workflows/windows-csharp
   bằng `AppDomain.AssemblyResolve` (xem `Program.cs`) → phát hành đúng một file.
 - Kiến trúc: `IFileSource` (trong `FileSources.cs`) có 2 hiện thực `LocalSource` / `SftpSource`,
   nên `Transfer.Copy` chỉ viết một lần mà chạy đủ 4 chiều máy↔server, server↔server, máy↔máy.
-- Chưa có terminal SSH. Muốn thêm thì cần `ShellStream` của SSH.NET + một control terminal biết
-  parse escape sequence VT — đó là phần việc lớn, để đợt sau.
+- **Terminal** gồm 4 lớp, tách để test được: `Terminal/TerminalScreen.cs` (parser VT100/xterm → lưới ký tự,
+  không phụ thuộc WinForms) → `TermSession.cs` (SSH.NET `ShellStream`) → `TerminalView.cs` (vẽ GDI + phím + chuột)
+  → `TerminalTab.cs` (tab, kết nối lại).
+- **Bẫy SSH.NET 2020.0.2** (đã gặp khi test với sshd thật, đừng quên): `ShellStream.Read` **không chặn chờ**
+  (hết dữ liệu là trả 0 ngay) nên phải chờ bằng sự kiện `DataReceived`; không có sự kiện `Closed` nên đọc
+  `IsOpen` của kênh nội bộ; không có API đổi cỡ cửa sổ nên gọi `SendWindowChangeRequest` bằng reflection.
+  Hai việc sau đều đi qua reflection vào `ShellStream._channel` — nâng SSH.NET lên bản khác thì chạy lại test tích hợp.
+- **Giới hạn terminal hiện tại:** chưa có chuột cho vim/tmux (mouse reporting), chưa vẽ ký tự rộng 2 ô (CJK/emoji),
+  chưa chia pane, chưa có theme tùy chỉnh.
+- **Lỗ hổng đã biết của SSH.NET 2020.0.2:** GHSA-mggc-4xg6-vcxf và GHSA-q939-rpr3-3284 — cả hai nằm ở `ScpClient`.
+  App chỉ dùng `SftpClient` + `ShellStream` nên không bị ảnh hưởng. **Đừng thêm `ScpClient`** nếu chưa nâng
+  SSH.NET lên ≥ 2026.0.0 (bản đó không còn target net45 → phải bỏ ràng buộc chạy trên Windows 8/Server 2012).

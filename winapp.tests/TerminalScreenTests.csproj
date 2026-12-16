@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Harness kiểm thử lõi giả lập terminal. Chạy được trên macOS/Linux vì TerminalScreen.cs
+       không đụng WinForms. Chạy bằng dotnet run (xem winapp/README.md).
+       Thoát với mã khác 0 nếu có test hỏng. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <AssemblyName>TerminalScreenTests</AssemblyName>
+    <RootNamespace>TreSSH.Tests</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- Chạy được trên máy chỉ có runtime .NET mới hơn (vd 10) mà không cần cài đúng 8. -->
+    <RollForward>LatestMajor</RollForward>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../winapp/Terminal/TerminalScreen.cs" />
+    <Compile Include="../winapp/Terminal/TermSession.cs" />
+    <Compile Include="../winapp/FileSources.cs" />
+    <Compile Include="../winapp/Transfer.cs" />
+    <Compile Include="../winapp/HostStore.cs" />
+    <Compile Include="../winapp/SshAuth.cs" />
+    <Compile Include="Tests.cs" />
+    <Compile Include="Integration.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SSH.NET" Version="2020.0.2" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+  </ItemGroup>
+
+</Project>

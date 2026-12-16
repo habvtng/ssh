@@ -26,6 +26,15 @@ namespace TreSSH
             return 0;
         }
 
+        static int _selfFail;
+        static void Expect(bool ok, string what)
+        {
+            Console.WriteLine((ok ? "  ok   " : "  FAIL ") + what);
+            if (!ok) _selfFail++;
+        }
+
+        // CI chạy `TreSSH.exe --selftest` trên Windows thật: DLL nhúng nạp được, control terminal
+        // vẽ được ra bitmap (đúng màu), và bảng mã phím đúng. Không mở cửa sổ.
         static int SelfTest()
         {
             try
@@ -33,7 +42,36 @@ namespace TreSSH
                 var sftp = typeof(Renci.SshNet.SftpClient).FullName;
                 var json = Newtonsoft.Json.JsonConvert.SerializeObject(new HostInfo());
                 Console.WriteLine("OK " + sftp + " | hosts.json mẫu " + json.Length + " ký tự");
-                return 0;
+
+                using (var v = new Term.TerminalView { Width = 640, Height = 320 })
+                {
+                    v.CreateControl();
+                    v.Print("Hello \u001b[31mRED\u001b[0m world\r\n\u001b[44;37m nen xanh \u001b[0m\r\n");
+                    using (var bmp = new System.Drawing.Bitmap(640, 320))
+                    {
+                        v.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 640, 320));
+                        int red = 0, light = 0, blue = 0;
+                        for (int y = 0; y < bmp.Height; y++)
+                            for (int x = 0; x < bmp.Width; x++)
+                            {
+                                var c = bmp.GetPixel(x, y);
+                                if (c.R > 150 && c.G < 90 && c.B < 90) red++;
+                                if (c.R > 150 && c.G > 150 && c.B > 150) light++;
+                                if (c.B > 140 && c.R < 90 && c.G < 120) blue++;
+                            }
+                        Expect(light > 20, "vẽ chữ sáng ra bitmap (" + light + " px)");
+                        Expect(red > 10, "chữ ANSI đỏ được tô đỏ (" + red + " px)");
+                        Expect(blue > 50, "nền ANSI xanh được tô (" + blue + " px)");
+                    }
+
+                    Expect(v.KeySeq(System.Windows.Forms.Keys.Up, false, false, false) == "\u001b[A", "phím Up = ESC [ A");
+                    Expect(v.KeySeq(System.Windows.Forms.Keys.Up, false, true, false) == "\u001b[1;5A", "Ctrl+Up = ESC [ 1;5 A");
+                    Expect(v.KeySeq(System.Windows.Forms.Keys.F5, false, false, false) == "\u001b[15~", "F5 = ESC [ 15 ~");
+                    Expect(v.KeySeq(System.Windows.Forms.Keys.Delete, false, false, false) == "\u001b[3~", "Delete = ESC [ 3 ~");
+                    v.Print("\u001b[?1h");     // vim bật application cursor keys
+                    Expect(v.KeySeq(System.Windows.Forms.Keys.Up, false, false, false) == "\u001bOA", "DECCKM bật: Up = ESC O A");
+                }
+                return _selfFail == 0 ? 0 : 1;
             }
             catch (Exception ex)
             {

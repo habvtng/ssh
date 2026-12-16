@@ -1,6 +1,7 @@
 # Build app WinForms (C#, .NET Framework 4.5) — bản dành cho Windows đời cũ:
 # không WebView2, không UCRT, không cần cài runtime (Windows 8 / Server 2012 có sẵn .NET 4.5).
 # Kết quả: MỘT file TreSSH.exe (DLL phụ thuộc nhúng sẵn bên trong).
+# CI còn chạy: test parser terminal + --selftest (vẽ bitmap, kiểm màu pixel, bảng mã phím).
 name: Windows C#
 
 on:
@@ -21,6 +22,10 @@ jobs:
       - name: Build
         run: dotnet build winapp/TreSSH.Win.csproj -c Release
 
+      # Parser VT100/xterm của terminal: 36 ca (màu, cuộn, alt screen, UTF-8 tách gói, resize…).
+      - name: Test lõi terminal
+        run: dotnet run --project winapp.tests -c Release
+
       # Kiểm chứng .exe tự đứng một mình: nạp được DLL nhúng, không cần file kèm.
       - name: Tự kiểm tra
         shell: pwsh
@@ -36,7 +41,7 @@ jobs:
           Copy-Item $exe "$env:TEMP\TreSSH.exe"     # copy đi chỗ khác để chắc chắn không mượn DLL cạnh file
           $p = Start-Process "$env:TEMP\TreSSH.exe" -ArgumentList "--selftest" -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { Write-Error "selftest fail (exit $($p.ExitCode))"; exit 1 }
-          Write-Host "OK: .exe chạy độc lập, nạp được SSH.NET + Newtonsoft.Json."
+          Write-Host "OK: .exe chạy độc lập, nạp được SSH.NET + Newtonsoft.Json, control terminal vẽ đúng."
 
       - uses: actions/upload-artifact@v4
         with:

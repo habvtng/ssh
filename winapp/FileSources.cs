@@ -122,30 +122,14 @@ namespace TreSSH
         public string Label { get { return _label; } }
         public bool IsLocal { get { return false; } }
 
-        public SftpSource(HostInfo h)
-        {
-            _label = h.Display;
-            _c = new SftpClient(BuildConnection(h));
-            _c.Connect();
-        }
+        public SftpSource(HostInfo h) : this(SshAuth.Build(h), h.Display) { }
 
-        // Xác thực: mật khẩu, hoặc private key (có/không passphrase).
-        static ConnectionInfo BuildConnection(HostInfo h)
+        /// Dùng trực tiếp ConnectionInfo — để kiểm thử với sshd thật mà không qua DPAPI.
+        public SftpSource(ConnectionInfo ci, string label)
         {
-            AuthenticationMethod auth;
-            if (h.AuthType == "key")
-            {
-                var pass = Secret.Unprotect(h.PassphraseEnc);
-                var key = string.IsNullOrEmpty(pass)
-                    ? new PrivateKeyFile(h.KeyPath)
-                    : new PrivateKeyFile(h.KeyPath, pass);
-                auth = new PrivateKeyAuthenticationMethod(h.Username, key);
-            }
-            else
-            {
-                auth = new PasswordAuthenticationMethod(h.Username, Secret.Unprotect(h.PasswordEnc));
-            }
-            return new ConnectionInfo(h.Host, h.Port <= 0 ? 22 : h.Port, h.Username, auth);
+            _label = label;
+            _c = new SftpClient(ci);
+            _c.Connect();
         }
 
         public void Dispose()

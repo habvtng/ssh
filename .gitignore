@@ -5,3 +5,5 @@
 /backend/target
 /winapp/bin
 /winapp/obj
+/winapp.tests/bin
+/winapp.tests/obj

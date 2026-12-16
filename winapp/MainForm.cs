@@ -1,11 +1,14 @@
-// Cửa sổ chính: 2 khung duyệt file cạnh nhau + thanh tiến độ.
-// Mỗi khung chọn "Máy này" hoặc một server → copy qua lại đủ 4 chiều.
+// Cửa sổ chính kiểu NeoServer: thanh bên danh sách server + các tab bên phải.
+//   - Tab "File": 2 khung duyệt file cạnh nhau (máy này / server), kéo–thả copy đủ 4 chiều.
+//   - Mỗi lần mở server là một tab terminal SSH mới (nhấp đúp tên server ở thanh bên).
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using TreSSH.Term;
 
 namespace TreSSH
 {
@@ -15,29 +18,53 @@ namespace TreSSH
         readonly PaneControl _right = new PaneControl();
         readonly ToolStripStatusLabel _status = new ToolStripStatusLabel("Sẵn sàng");
         readonly ToolStripProgressBar _progress = new ToolStripProgressBar { Visible = false, Width = 180 };
+        readonly ListBox _serverList = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, BorderStyle = BorderStyle.None };
+        readonly TabControl _tabs = new TabControl { Dock = DockStyle.Fill };
         List<HostInfo> _hosts;
         CancellationTokenSource _cts;
 
         public MainForm()
         {
-            Text = "Tre SSH — 2 khung, kéo–thả copy";
-            ClientSize = new Size(1080, 640);
+            Text = "Tre SSH";
+            ClientSize = new Size(1200, 700);
             StartPosition = FormStartPosition.CenterScreen;
 
             _hosts = HostStore.Load();
 
+            // ----- Menu -----
             var menu = new MenuStrip();
             var mServer = new ToolStripMenuItem("&Server");
-            var mManage = new ToolStripMenuItem("Quản lý server…", null, (s, e) => ManageHosts());
-            var mQuit = new ToolStripMenuItem("Thoát", null, (s, e) => Close());
-            mServer.DropDownItems.AddRange(new ToolStripItem[] { mManage, new ToolStripSeparator(), mQuit });
+            mServer.DropDownItems.AddRange(new ToolStripItem[] {
+                new ToolStripMenuItem("Mở terminal", null, (s, e) => OpenTerminalForSelected()),
+                new ToolStripMenuItem("Quản lý server…", null, (s, e) => ManageHosts()),
+                new ToolStripSeparator(),
+                new ToolStripMenuItem("Thoát", null, (s, e) => Close()) });
+            var mTab = new ToolStripMenuItem("&Tab");
+            mTab.DropDownItems.Add(new ToolStripMenuItem("Đóng tab hiện tại", null, (s, e) => CloseTab(_tabs.SelectedTab)));
             var mHelp = new ToolStripMenuItem("&Trợ giúp", null, (s, e) => ShowHelp());
-            menu.Items.AddRange(new ToolStripItem[] { mServer, mHelp });
+            menu.Items.AddRange(new ToolStripItem[] { mServer, mTab, mHelp });
 
-            var split = new SplitContainer { Dock = DockStyle.Fill, SplitterDistance = 540 };
+            // ----- Thanh bên: danh sách server -----
+            var side = new Panel { Dock = DockStyle.Fill };
+            var head = new Label { Text = "SERVER", Dock = DockStyle.Top, Height = 26, Padding = new Padding(8, 6, 0, 0),
+                                   Font = new Font(Font, FontStyle.Bold), ForeColor = SystemColors.GrayText };
+            var sideBtns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 34, Padding = new Padding(4) };
+            var btnOpen = new Button { Text = "Terminal", AutoSize = true };
+            var btnMgr = new Button { Text = "Quản lý…", AutoSize = true };
+            btnOpen.Click += (s, e) => OpenTerminalForSelected();
+            btnMgr.Click += (s, e) => ManageHosts();
+            sideBtns.Controls.AddRange(new Control[] { btnOpen, btnMgr });
+            _serverList.DoubleClick += (s, e) => OpenTerminalForSelected();
+            _serverList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { OpenTerminalForSelected(); e.Handled = true; } };
+            side.Controls.Add(_serverList);
+            side.Controls.Add(head);
+            side.Controls.Add(sideBtns);
+
+            // ----- Tab File: 2 khung + nút copy -----
+            var filePage = new TabPage("📁 File (2 khung)");
+            var split = new SplitContainer { Dock = DockStyle.Fill, SplitterDistance = 440 };
             split.Panel1.Controls.Add(_left);
             split.Panel2.Controls.Add(_right);
-
             var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 36, Padding = new Padding(6, 4, 6, 4) };
             var toRight = new Button { Text = "Copy  →", AutoSize = true };
             var toLeft = new Button { Text = "←  Copy", AutoSize = true };
@@ -46,6 +73,17 @@ namespace TreSSH
             toLeft.Click += async (s, e) => await CopySelection(_right, _left, cancel);
             cancel.Click += (s, e) => { if (_cts != null) _cts.Cancel(); };
             bar.Controls.AddRange(new Control[] { toRight, toLeft, cancel });
+            filePage.Controls.Add(split);
+            filePage.Controls.Add(bar);
+            _tabs.TabPages.Add(filePage);
+
+            // Đóng tab: nhấp chuột giữa vào tiêu đề, hoặc chuột phải → Đóng tab.
+            _tabs.MouseUp += Tabs_MouseUp;
+            _tabs.SelectedIndexChanged += (s, e) => FocusSelectedTerminal();
+
+            var outer = new SplitContainer { Dock = DockStyle.Fill, SplitterDistance = 190, FixedPanel = FixedPanel.Panel1 };
+            outer.Panel1.Controls.Add(side);
+            outer.Panel2.Controls.Add(_tabs);
 
             var strip = new StatusStrip();
             strip.Items.Add(_status);
@@ -55,14 +93,21 @@ namespace TreSSH
             {
                 p.Status += msg => _status.Text = msg;
                 p.Dropped += async (pane, payload, destDir) => await CopyDropped(pane, payload, destDir, cancel);
-                p.SetHosts(_hosts);
             }
+            RefreshHosts();
 
-            Controls.Add(split);
-            Controls.Add(bar);
+            Controls.Add(outer);
             Controls.Add(strip);
             Controls.Add(menu);
             MainMenuStrip = menu;
+        }
+
+        void RefreshHosts()
+        {
+            _serverList.Items.Clear();
+            foreach (var h in _hosts) _serverList.Items.Add(h);
+            _left.SetHosts(_hosts);
+            _right.SetHosts(_hosts);
         }
 
         void ManageHosts()
@@ -72,19 +117,98 @@ namespace TreSSH
                 f.ShowDialog(this);
                 _hosts = f.Hosts;
             }
-            _left.SetHosts(_hosts);
-            _right.SetHosts(_hosts);
+            RefreshHosts();
+        }
+
+        // ---------- Terminal ----------
+
+        void OpenTerminalForSelected()
+        {
+            var h = _serverList.SelectedItem as HostInfo;
+            if (h == null)
+            {
+                if (_hosts.Count == 0) { ManageHosts(); return; }
+                _status.Text = "Chọn một server ở thanh bên trước.";
+                return;
+            }
+            OpenTerminal(h);
+        }
+
+        void OpenTerminal(HostInfo h)
+        {
+            var page = new TabPage("⌨ " + h.Display) { Padding = new Padding(0), Tag = h };
+            var term = new TerminalTab(h);
+            // Server đặt tiêu đề (vd "root@web01: ~") → hiện trên tab, giữ tên server phía trước.
+            term.TitleChanged += t => { if (!string.IsNullOrEmpty(t)) page.Text = "⌨ " + h.Display + " — " + Shorten(t, 28); };
+            page.Controls.Add(term);
+            _tabs.TabPages.Add(page);
+            _tabs.SelectedTab = page;
+            term.Start();
+            term.View.Focus();
+            _status.Text = "Đã mở terminal " + h.Display;
+        }
+
+        static string Shorten(string s, int max) { return s.Length <= max ? s : s.Substring(0, max - 1) + "…"; }
+
+        void FocusSelectedTerminal()
+        {
+            var page = _tabs.SelectedTab;
+            if (page == null) return;
+            foreach (Control c in page.Controls)
+            {
+                var t = c as TerminalTab;
+                if (t != null) { t.View.Focus(); return; }
+            }
+        }
+
+        void Tabs_MouseUp(object sender, MouseEventArgs e)
+        {
+            for (int i = 0; i < _tabs.TabPages.Count; i++)
+            {
+                if (!_tabs.GetTabRect(i).Contains(e.Location)) continue;
+                var page = _tabs.TabPages[i];
+                if (e.Button == MouseButtons.Middle) { CloseTab(page); }
+                else if (e.Button == MouseButtons.Right && i > 0)
+                {
+                    var m = new ContextMenuStrip();
+                    m.Items.Add("Đóng tab", null, (s, a) => CloseTab(page));
+                    var h = page.Tag as HostInfo;
+                    if (h != null) m.Items.Add("Nhân đôi (mở phiên mới)", null, (s, a) => OpenTerminal(h));
+                    m.Show(_tabs, e.Location);
+                }
+                return;
+            }
+        }
+
+        void CloseTab(TabPage page)
+        {
+            if (page == null || page == _tabs.TabPages[0]) return;     // tab File không đóng
+            int idx = _tabs.TabPages.IndexOf(page);
+            _tabs.TabPages.Remove(page);
+            page.Dispose();                                             // dừng phiên SSH + timer
+            _tabs.SelectedIndex = Math.Max(0, Math.Min(idx - 1, _tabs.TabPages.Count - 1));
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            base.OnFormClosing(e);
+            foreach (var p in _tabs.TabPages.Cast<TabPage>().ToList()) if (p != _tabs.TabPages[0]) p.Dispose();
         }
 
         void ShowHelp()
         {
             MessageBox.Show(
-                "1. Server → Quản lý server: thêm server (mật khẩu hoặc SSH key).\r\n" +
-                "2. Mỗi khung chọn nguồn: \"Máy này\" hoặc một server.\r\n" +
-                "3. Kéo file/thư mục từ khung này sang khung kia để copy — hoặc dùng nút Copy →.\r\n" +
-                "   Thả lên một thư mục thì copy vào bên trong thư mục đó.\r\n" +
-                "   Kéo thẳng file từ Explorer vào khung server cũng upload được.\r\n\r\n" +
-                "Dữ liệu server lưu ở: " + HostStore.Dir + "\r\n" +
+                "THANH BÊN: nhấp đúp một server để mở terminal SSH trong tab mới.\r\n" +
+                "Tab: chuột giữa hoặc chuột phải vào tiêu đề tab để đóng.\r\n\r\n" +
+                "TERMINAL\r\n" +
+                "  Ctrl+Shift+C / Ctrl+Shift+V   copy / dán      (hoặc Ctrl+Insert / Shift+Insert)\r\n" +
+                "  Chuột phải                    có chọn chữ → copy, không thì dán\r\n" +
+                "  Lăn chuột / Shift+PageUp      xem lại lịch sử\r\n" +
+                "  Ctrl + lăn chuột (hoặc Ctrl +/-)  đổi cỡ chữ\r\n" +
+                "  Mất kết nối: nhấn Enter để kết nối lại.\r\n\r\n" +
+                "TAB FILE: mỗi khung chọn \"Máy này\" hoặc một server, kéo–thả để copy.\r\n" +
+                "  Thả lên thư mục = copy vào trong. Kéo thẳng từ Explorer vào khung server để upload.\r\n\r\n" +
+                "Dữ liệu server: " + HostStore.Dir + "\r\n" +
                 "Mật khẩu mã hóa bằng DPAPI theo tài khoản Windows hiện tại.",
                 "Hướng dẫn", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
