@@ -2,6 +2,8 @@
 // (prompt màu, vim/htop bật alt screen, less cuộn, tiếng Việt UTF-8…).
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using TreSSH.Monitor;
 using TreSSH.Term;
 
 namespace TreSSH.Tests
@@ -26,11 +28,18 @@ namespace TreSSH.Tests
             Check(expected == actual, name, "mong " + expected + ", nhận " + actual);
         }
 
+        static void Eq(double expected, double actual, string name)
+        {
+            Check(Math.Abs(expected - actual) < 1e-9, name, "mong " + expected + ", nhận " + actual);
+        }
+
         static string Show(string s) { return s.Replace("\n", "\\n").Replace("\r", "\\r"); }
 
         static int Main(string[] args)
         {
             if (args.Length >= 6 && args[0] == "--integration") return Integration.Run(args);
+            // In script đo để chạy tay trên một server: dotnet run --project winapp.tests -- --print-script | ssh host sh
+            if (args.Length == 1 && args[0] == "--print-script") { Console.Write(MetricsParser.Script); return 0; }
             Console.WriteLine("Kiểm thử TerminalScreen");
 
             TextAndNewline();
@@ -47,6 +56,7 @@ namespace TreSSH.Tests
             OscTitle();
             ScrollRegion();
             Modes();
+            Metrics();
 
             Console.WriteLine(_fail == 0 ? "\nTẤT CẢ ĐỀU ĐẠT" : "\nCÓ " + _fail + " TEST HỎNG");
             return _fail == 0 ? 0 : 1;
@@ -215,6 +225,48 @@ namespace TreSSH.Tests
             Check(t.BracketedPaste, "CSI ?2004h bật bracketed paste");
             t.Feed("\u001b[?1l\u001b[?2004l");
             Check(!t.AppCursorKeys && !t.BracketedPaste, "CSI ?..l tắt lại");
+        }
+
+        static void Metrics()
+        {
+            Console.WriteLine("Kiểm thử số đo CPU/RAM");
+            const string good = "CPU:37\nCORES:4\nLOAD:0.52\nUP:273600.55\nTEMP:48000\n" +
+                "MEMTOTAL:8279482368\nMEMUSED:2147483648\nDISKSIZE:107374182400\nDISKUSED:44023414784\n";
+
+            // Windows tiếng Việt dùng dấu phẩy thập phân: "273600.55" không được đọc sai.
+            var old = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = new CultureInfo("vi-VN");
+            HostMetric m;
+            try { m = MetricsParser.Parse(good); } finally { CultureInfo.CurrentCulture = old; }
+
+            Check(m.HasData, "dữ liệu đủ → HasData");
+            Eq(37, (int)m.Cpu, "CPU 37%");
+            Eq(4, m.Cores, "4 lõi");
+            Eq("0.52", m.Load, "load average");
+            Check(Math.Abs(m.UptimeSec - 273600.55) < 0.001, "uptime đọc đúng dưới culture vi-VN (dấu thập phân)", m.UptimeSec.ToString());
+            Check(Math.Abs(m.MemFraction - 2147483648.0 / 8279482368.0) < 1e-9, "tỉ lệ RAM = used/total");
+            Check(m.TempC.HasValue && Math.Abs(m.TempC.Value - 48) < 1e-9, "nhiệt độ mili-độ → 48°C");
+            Check(m.DiskFraction > 0.40 && m.DiskFraction < 0.42, "tỉ lệ đĩa ~41%");
+
+            Eq(100, (int)MetricsParser.Parse("CPU:150\nMEMTOTAL:1024\nMEMUSED:10").Cpu, "CPU vượt 100 bị kẹp về 100");
+            Eq(1024, (int)MetricsParser.Parse("CPU:5\nMEMTOTAL:1024\nMEMUSED:9999").MemUsed, "RAM dùng không vượt tổng");
+            Check(!MetricsParser.Parse("zsh: command not found: awk").HasData, "đầu ra rác → không có dữ liệu");
+            Check(MetricsParser.Parse("").Error != null, "đầu ra rỗng → có thông báo lỗi");
+            Check(!MetricsParser.Parse("CPU:5\nMEMTOTAL:0").HasData, "RAM tổng = 0 → coi như lỗi");
+            Check(!MetricsParser.Parse("CPU:5\nMEMTOTAL:1024\nTEMP:0").TempC.HasValue, "TEMP:0 → bỏ qua");
+            Check(!MetricsParser.Parse("CPU:5\nMEMTOTAL:1024\nTEMP:999999").TempC.HasValue, "TEMP quá vô lý → bỏ qua");
+            Check(MetricsParser.Parse(good.Replace("\n", "\r\n")).HasData, "đầu ra CRLF vẫn đọc được");
+
+            Eq(0.0, MetricFormat.Fraction(5, 0), "tỉ lệ khi tổng = 0 không chia cho 0");
+            var oc = CultureInfo.CurrentCulture; CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            try { Eq("7.7G", MetricFormat.Bytes(8279482368), "định dạng dung lượng"); } finally { CultureInfo.CurrentCulture = oc; }
+            Eq("3 ngày 4 giờ", MetricFormat.Uptime(273600), "uptime theo ngày");
+            Eq("5 giờ 12 phút", MetricFormat.Uptime(5 * 3600 + 12 * 60), "uptime theo giờ");
+            Eq("42 phút", MetricFormat.Uptime(2520), "uptime theo phút");
+
+            // Script gửi lên server tuyệt đối không được chứa CR (checkout CRLF trên Windows sẽ làm sh lỗi).
+            Check(MetricsParser.Script.IndexOf('\r') < 0, "script không chứa ký tự CR");
+            Check(MetricsParser.Command.StartsWith("echo ") && MetricsParser.Command.EndsWith("| base64 -d | sh"), "lệnh gửi đi dạng base64 | sh");
         }
 
         static string LineText(Cell[] line)

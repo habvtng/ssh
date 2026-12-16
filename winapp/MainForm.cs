@@ -8,6 +8,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using TreSSH.Monitor;
 using TreSSH.Term;
 
 namespace TreSSH
@@ -21,6 +22,8 @@ namespace TreSSH
         readonly ListBox _serverList = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, BorderStyle = BorderStyle.None };
         readonly TabControl _tabs = new TabControl { Dock = DockStyle.Fill };
         List<HostInfo> _hosts;
+        MonitorPage _monitor;
+        TabPage _monitorTab;
         CancellationTokenSource _cts;
 
         public MainForm()
@@ -36,6 +39,7 @@ namespace TreSSH
             var mServer = new ToolStripMenuItem("&Server");
             mServer.DropDownItems.AddRange(new ToolStripItem[] {
                 new ToolStripMenuItem("Mở terminal", null, (s, e) => OpenTerminalForSelected()),
+                new ToolStripMenuItem("Giám sát CPU / RAM", null, (s, e) => OpenMonitor()),
                 new ToolStripMenuItem("Quản lý server…", null, (s, e) => ManageHosts()),
                 new ToolStripSeparator(),
                 new ToolStripMenuItem("Thoát", null, (s, e) => Close()) });
@@ -48,12 +52,14 @@ namespace TreSSH
             var side = new Panel { Dock = DockStyle.Fill };
             var head = new Label { Text = "SERVER", Dock = DockStyle.Top, Height = 26, Padding = new Padding(8, 6, 0, 0),
                                    Font = new Font(Font, FontStyle.Bold), ForeColor = SystemColors.GrayText };
-            var sideBtns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 34, Padding = new Padding(4) };
+            var sideBtns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 70, Padding = new Padding(4) };
             var btnOpen = new Button { Text = "Terminal", AutoSize = true };
+            var btnMon = new Button { Text = "Giám sát", AutoSize = true };
             var btnMgr = new Button { Text = "Quản lý…", AutoSize = true };
             btnOpen.Click += (s, e) => OpenTerminalForSelected();
+            btnMon.Click += (s, e) => OpenMonitor();
             btnMgr.Click += (s, e) => ManageHosts();
-            sideBtns.Controls.AddRange(new Control[] { btnOpen, btnMgr });
+            sideBtns.Controls.AddRange(new Control[] { btnOpen, btnMon, btnMgr });
             _serverList.DoubleClick += (s, e) => OpenTerminalForSelected();
             _serverList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { OpenTerminalForSelected(); e.Handled = true; } };
             side.Controls.Add(_serverList);
@@ -108,6 +114,21 @@ namespace TreSSH
             foreach (var h in _hosts) _serverList.Items.Add(h);
             _left.SetHosts(_hosts);
             _right.SetHosts(_hosts);
+            if (_monitor != null) _monitor.SetHosts(_hosts);
+        }
+
+        // ---------- Giám sát ----------
+
+        void OpenMonitor()
+        {
+            if (_monitorTab != null && _tabs.TabPages.Contains(_monitorTab)) { _tabs.SelectedTab = _monitorTab; return; }
+            _monitor = new MonitorPage();
+            _monitorTab = new TabPage("📊 Giám sát");
+            _monitorTab.Controls.Add(_monitor);
+            _tabs.TabPages.Add(_monitorTab);
+            _tabs.SelectedTab = _monitorTab;
+            _monitor.SetHosts(_hosts);
+            _status.Text = "Đang đo CPU/RAM " + _hosts.Count + " server";
         }
 
         void ManageHosts()
@@ -184,6 +205,7 @@ namespace TreSSH
         {
             if (page == null || page == _tabs.TabPages[0]) return;     // tab File không đóng
             int idx = _tabs.TabPages.IndexOf(page);
+            if (page == _monitorTab) { _monitor = null; _monitorTab = null; }
             _tabs.TabPages.Remove(page);
             page.Dispose();                                             // dừng phiên SSH + timer
             _tabs.SelectedIndex = Math.Max(0, Math.Min(idx - 1, _tabs.TabPages.Count - 1));
@@ -206,6 +228,8 @@ namespace TreSSH
                 "  Lăn chuột / Shift+PageUp      xem lại lịch sử\r\n" +
                 "  Ctrl + lăn chuột (hoặc Ctrl +/-)  đổi cỡ chữ\r\n" +
                 "  Mất kết nối: nhấn Enter để kết nối lại.\r\n\r\n" +
+                "GIÁM SÁT: tab 📊 đo CPU/RAM (kèm tải, uptime, đĩa) của mọi server theo chu kỳ 2–30 giây,\r\n" +
+                "  có biểu đồ CPU ~3 phút gần nhất. Cần server Linux (đọc /proc).\r\n\r\n" +
                 "TAB FILE: mỗi khung chọn \"Máy này\" hoặc một server, kéo–thả để copy.\r\n" +
                 "  Thả lên thư mục = copy vào trong. Kéo thẳng từ Explorer vào khung server để upload.\r\n\r\n" +
                 "Dữ liệu server: " + HostStore.Dir + "\r\n" +

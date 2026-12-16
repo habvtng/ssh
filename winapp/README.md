@@ -31,6 +31,17 @@ Mở được nhiều tab, kể cả nhiều phiên tới cùng một server. Đ
 Chạy được vim / nano / htop / less / tmux (màn hình phụ, 256 màu + truecolor, phím mũi tên application mode,
 bracketed paste, đổi cỡ cửa sổ báo tới server). Gõ tiếng Việt qua Unikey/EVKey hoạt động như thường.
 
+### Giám sát CPU / RAM
+
+Bấm **Giám sát** ở thanh bên (hoặc *Server → Giám sát CPU / RAM*) → tab 📊 hiện một **thẻ cho mỗi server**:
+thanh CPU (kèm số lõi), thanh RAM (đã dùng / tổng), biểu đồ CPU ~3 phút gần nhất, và dòng chi tiết
+(tải, thời gian chạy, % đĩa gốc, nhiệt độ nếu có). Màu theo mức: xanh < 70%, cam < 90%, đỏ còn lại.
+Chu kỳ làm mới chọn 2 / 3 / 5 / 10 / 30 giây; mỗi server giữ **một kết nối SSH** dùng lại mọi lần đo,
+mất kết nối thì thẻ báo lỗi (giữ số cũ) và tự nối lại ở lần đo sau.
+
+Yêu cầu server **Linux** (đọc `/proc`) có `awk`, `sh`, `base64`. Xem script đo:
+`dotnet run --project winapp.tests -- --print-script`.
+
 ### Tab File (2 khung)
 
 1. **Server → Quản lý server**: thêm server (mật khẩu hoặc file private key + passphrase).
@@ -63,10 +74,10 @@ dotnet build -c Release        # → bin/Release/net45/TreSSH.exe
 ### Kiểm thử
 
 ```bash
-# 36 ca parser terminal (chạy được trên macOS/Linux, không cần server)
+# 62 ca: parser terminal + phân tích số đo CPU/RAM (chạy được trên macOS/Linux, không cần server)
 dotnet run --project winapp.tests
 
-# 15 ca tích hợp với sshd THẬT: terminal (lệnh, màu, tiếng Việt, đổi cỡ cửa sổ, exit) + SFTP + copy 4 chiều
+# 26 ca tích hợp với sshd THẬT: terminal (lệnh, màu, tiếng Việt, đổi cỡ cửa sổ, exit) + SFTP + copy 4 chiều + đo CPU/RAM
 docker run -d --name tre-sshd -p 2299:22 alpine:3.20 sh -c "apk add --no-cache openssh openssh-sftp-server bash >/dev/null \
   && ssh-keygen -A >/dev/null && echo 'root:treTest123' | chpasswd \
   && sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin yes/; s/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config \
@@ -95,8 +106,14 @@ CI: [`.github/workflows/windows-csharp.yml`](../.github/workflows/windows-csharp
   (hết dữ liệu là trả 0 ngay) nên phải chờ bằng sự kiện `DataReceived`; không có sự kiện `Closed` nên đọc
   `IsOpen` của kênh nội bộ; không có API đổi cỡ cửa sổ nên gọi `SendWindowChangeRequest` bằng reflection.
   Hai việc sau đều đi qua reflection vào `ShellStream._channel` — nâng SSH.NET lên bản khác thì chạy lại test tích hợp.
+- **Giám sát** (`Monitor/`): `MetricsParser` (script + phân tích, không phụ thuộc WinForms) → `MetricsPoller`
+  (một `SshClient` giữ lâu, không ném lỗi — lỗi nằm trong `HostMetric.Error`) → `MetricCard`/`MonitorPage`.
+  Script lấy 2 mẫu `/proc/stat` cách 0,5s trong cùng một lần chạy nên không cần giữ trạng thái giữa các lần đo
+  (cùng cách với app macOS). Lệnh gửi đi là `echo <base64> | base64 -d | sh` để chạy được dù shell đăng nhập là
+  bash/fish/csh. Số đọc bằng `InvariantCulture` (Windows tiếng Việt dùng dấu phẩy thập phân). Script ghép bằng
+  `"\n"` tường minh, không dùng chuỗi nguyên văn nhiều dòng (checkout CRLF trên Windows sẽ làm hỏng script).
 - **Giới hạn terminal hiện tại:** chưa có chuột cho vim/tmux (mouse reporting), chưa vẽ ký tự rộng 2 ô (CJK/emoji),
-  chưa chia pane, chưa có theme tùy chỉnh.
+  chưa chia pane, chưa có theme tùy chỉnh. **Giám sát** chưa có mạng/đĩa I/O/tiến trình, và chưa cảnh báo khi vượt ngưỡng.
 - **Lỗ hổng đã biết của SSH.NET 2020.0.2:** GHSA-mggc-4xg6-vcxf và GHSA-q939-rpr3-3284 — cả hai nằm ở `ScpClient`.
   App chỉ dùng `SftpClient` + `ShellStream` nên không bị ảnh hưởng. **Đừng thêm `ScpClient`** nếu chưa nâng
   SSH.NET lên ≥ 2026.0.0 (bản đó không còn target net45 → phải bỏ ràng buộc chạy trên Windows 8/Server 2012).

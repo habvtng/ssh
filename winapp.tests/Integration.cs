@@ -113,6 +113,39 @@ namespace TreSSH.Tests
             }
             try { Directory.Delete(tmp, true); } catch { }
 
+            Console.WriteLine("Tích hợp: giám sát CPU/RAM trên server thật");
+            using (var poller = new Monitor.MetricsPoller(ci()))
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var m = poller.Sample();
+                var first = sw.ElapsedMilliseconds;
+                Check(m.HasData, "đo lần đầu có dữ liệu", m.Error);
+                Check(m.Cpu >= 0 && m.Cpu <= 100, "CPU trong 0..100", m.Cpu.ToString());
+                Check(m.Cores >= 1, "đọc được số lõi", m.Cores.ToString());
+                Check(m.MemTotal > 0 && m.MemUsed > 0 && m.MemUsed <= m.MemTotal, "RAM: 0 < dùng ≤ tổng", m.MemUsed + "/" + m.MemTotal);
+                Check(m.UptimeSec > 0, "uptime > 0", m.UptimeSec.ToString());
+                Check(m.DiskSize > 0 && m.DiskUsed >= 0, "đĩa gốc đọc được", m.DiskUsed + "/" + m.DiskSize);
+                Check(m.Load.Length > 0, "load average", m.Load);
+                Console.WriteLine("       → CPU " + m.Cpu + "%  " + m.Cores + " lõi  RAM " + Monitor.MetricFormat.Bytes(m.MemUsed) + "/" + Monitor.MetricFormat.Bytes(m.MemTotal)
+                    + "  đĩa " + Monitor.MetricFormat.Bytes(m.DiskUsed) + "/" + Monitor.MetricFormat.Bytes(m.DiskSize) + "  load " + m.Load + "  lần đầu " + first + "ms");
+
+                sw.Restart();
+                var m2 = poller.Sample();
+                Check(m2.HasData, "đo lần 2 (dùng lại kết nối)", m2.Error);
+                Check(sw.ElapsedMilliseconds < first + 1500, "lần 2 không chậm hơn lần đầu (không nối lại)", sw.ElapsedMilliseconds + "ms vs " + first + "ms");
+            }
+
+            using (var bad = new Monitor.MetricsPoller(new ConnectionInfo(host, port, user, new PasswordAuthenticationMethod(user, "sai-mat-khau"))))
+            {
+                var mb = bad.Sample();
+                Check(!mb.HasData && !string.IsNullOrEmpty(mb.Error), "sai mật khẩu → báo lỗi chứ không ném exception", mb.Error);
+            }
+            using (var down = new Monitor.MetricsPoller(new ConnectionInfo("127.0.0.1", 1, user, new PasswordAuthenticationMethod(user, pass))))
+            {
+                var md = down.Sample();
+                Check(!md.HasData && !string.IsNullOrEmpty(md.Error), "server không tới được → báo lỗi", md.Error);
+            }
+
             Console.WriteLine(_fail == 0 ? "\nTÍCH HỢP: TẤT CẢ ĐẠT" : "\nTÍCH HỢP: " + _fail + " HỎNG");
             return _fail == 0 ? 0 : 1;
         }

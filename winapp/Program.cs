@@ -76,6 +76,40 @@ namespace TreSSH
                     v.Print("\u001b[?1h");     // vim bật application cursor keys
                     Expect(v.KeySeq(System.Windows.Forms.Keys.Up, false, false, false) == "\u001bOA", "DECCKM bật: Up = ESC O A");
                 }
+
+                // ---- Thẻ giám sát CPU/RAM ----
+                Func<Monitor.HostMetric, Func<System.Drawing.Color, bool>, int> countOnCard = (hm, pred) =>
+                {
+                    using (var card = new Monitor.MetricCard("srv-test"))
+                    {
+                        card.CreateControl();
+                        card.Apply(hm);
+                        using (var bmp = new System.Drawing.Bitmap(card.Width, card.Height))
+                        {
+                            card.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, card.Width, card.Height));
+                            int n = 0;
+                            for (int y = 0; y < bmp.Height; y++)
+                                for (int x = 0; x < bmp.Width; x++) if (pred(bmp.GetPixel(x, y))) n++;
+                            return n;
+                        }
+                    }
+                };
+                Func<double, Monitor.HostMetric> metric = cpu => new Monitor.HostMetric
+                {
+                    HasData = true, Cpu = cpu, Cores = 4, Load = "0.5", UptimeSec = 3600,
+                    MemTotal = 8e9, MemUsed = 8e8, DiskSize = 1e11, DiskUsed = 4e10
+                };
+                Func<System.Drawing.Color, bool> isGreen = c => Math.Abs(c.R - 0x2F) < 14 && Math.Abs(c.G - 0xA8) < 14 && Math.Abs(c.B - 0x4A) < 14;
+                Func<System.Drawing.Color, bool> isOrange = c => Math.Abs(c.R - 0xE0) < 14 && Math.Abs(c.G - 0x9A) < 14 && Math.Abs(c.B - 0x20) < 14;
+                Func<System.Drawing.Color, bool> isRed = c => Math.Abs(c.R - 0xD0) < 14 && Math.Abs(c.G - 0x40) < 14 && Math.Abs(c.B - 0x40) < 14;
+
+                int g20 = countOnCard(metric(20), isGreen), g60 = countOnCard(metric(60), isGreen);
+                Expect(g20 > 200, "thẻ vẽ thanh xanh khi CPU 20% (" + g20 + " px)");
+                // Thanh CPU 60% dài hơn 20% khoảng 0,4 x 318px x 12px ≈ 1.500 px xanh.
+                Expect(g60 > g20 + 800, "thanh CPU dài tỉ lệ với số đo (" + g20 + " → " + g60 + " px)");
+                Expect(countOnCard(metric(80), isOrange) > 800, "CPU 80% đổi sang màu cam");
+                Expect(countOnCard(metric(95), isRed) > 800, "CPU 95% đổi sang màu đỏ");
+                Expect(countOnCard(new Monitor.HostMetric { Error = "Connection refused" }, isRed) > 20, "thẻ lỗi hiện chữ đỏ");
                 return _selfFail == 0 ? 0 : 1;
             }
             catch (Exception ex)
