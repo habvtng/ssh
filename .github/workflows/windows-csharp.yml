@@ -9,6 +9,11 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# Bước Release (khi push tag v*) cần quyền ghi để tạo GitHub Release; thiếu quyền này sẽ lỗi 403
+# "Resource not accessible by integration".
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
