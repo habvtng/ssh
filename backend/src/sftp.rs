@@ -3,6 +3,7 @@ use axum::{extract::State, http::StatusCode, Json};
 use russh_sftp::client::SftpSession;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tokio::io::AsyncWriteExt;
 
 use crate::{auth::AuthUser, ssh, AppState};
 
@@ -144,6 +145,16 @@ fn join(base: &str, name: &str) -> String {
     }
 }
 
+// Ghi trọn một file lên server: tạo mới nếu chưa có, có rồi thì cắt về 0 trước khi ghi.
+// KHÔNG dùng `SftpSession::write` — nó chỉ mở với cờ WRITE: file chưa có thì lỗi
+// "No such file", file cũ dài hơn thì còn sót phần đuôi.
+pub(crate) async fn write_file(sftp: &SftpSession, path: &str, data: &[u8]) -> anyhow::Result<()> {
+    let mut file = sftp.create(path).await?;
+    file.write_all(data).await?;
+    file.shutdown().await?; // chờ server xác nhận + đóng handle
+    Ok(())
+}
+
 // Copy đệ quy bằng stack tường minh (tránh async đệ quy phải Box::pin).
 async fn copy_tree(
     src: &SftpSession,
@@ -169,7 +180,7 @@ async fn copy_tree(
         } else {
             let data = src.read(&sp).await?;
             bytes += data.len() as u64;
-            dst.write(&dp, &data).await?;
+            write_file(dst, &dp, &data).await?;
             files += 1;
         }
     }

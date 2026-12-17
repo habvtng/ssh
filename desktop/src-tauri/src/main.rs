@@ -62,6 +62,9 @@ fn main() {
             .title("Tre SSH")
             .inner_size(1280.0, 860.0)
             .min_inner_size(900.0, 600.0)
+            // Tauri mặc định tự bắt kéo–thả, khiến trên Windows trang web không nhận được
+            // sự kiện drag/drop HTML5 → màn 2 Server thả file không có tác dụng.
+            .disable_drag_drop_handler()
             .build()?;
 
             Ok(())

@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-use crate::{auth::AuthUser, sftp::open_sftp_for, AppState};
+use crate::{auth::AuthUser, sftp::{open_sftp_for, write_file}, AppState};
 
 type R = Result<Json<Value>, (StatusCode, String)>;
 fn err(c: StatusCode, m: impl ToString) -> (StatusCode, String) {
@@ -177,7 +177,7 @@ async fn upload_tree(sftp: &SftpSession, src: PathBuf, dst: String) -> anyhow::R
         } else {
             let data = tokio::fs::read(&sp).await?;
             bytes += data.len() as u64;
-            sftp.write(&dp, &data).await?;
+            write_file(sftp, &dp, &data).await?;
             files += 1;
         }
     }
