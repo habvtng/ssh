@@ -47,7 +47,7 @@ namespace TreSSH
                 using (var d = new OpenFileDialog { Title = "Chọn private key" })
                     if (d.ShowDialog() == DialogResult.OK) _keyPath.Text = d.FileName;
             };
-            _keyPath.Width = 320;
+            _keyPath.Width = _browse.Left - 6 - _keyPath.Left;   // chừa chỗ cho nút "Chọn…", rộng hơn là che mất nút
             Controls.Add(_browse);
             AddRow("Passphrase", _passphrase, ref y);
 
