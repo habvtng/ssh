@@ -1,6 +1,5 @@
 // SSH Web Client — backend (axum + russh)
 // Entrypoint bản server/Docker: đọc cấu hình từ ENV rồi chạy server trong lib.rs.
-// (App desktop Tauri dùng chung lib này, xem desktop/src-tauri/src/main.rs.)
 use ssh_web::{crypto, serve, ServerConfig};
 use tracing_subscriber::EnvFilter;
 
@@ -27,7 +26,7 @@ async fn main() -> anyhow::Result<()> {
         master_key,
         jwt_secret,
         // ⚠ Bản web hosted phải để TẮT: bật là client duyệt được ổ đĩa của máy chủ.
-        // Chỉ bật khi tự chạy trên máy mình (LOCAL_FS=1), còn app desktop luôn bật.
+        // Chỉ bật khi tự chạy trên máy mình (LOCAL_FS=1).
         local_fs: std::env::var("LOCAL_FS").map(|v| v == "1").unwrap_or(false),
     })
     .await

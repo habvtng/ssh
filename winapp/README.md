@@ -1,13 +1,7 @@
-# Tre SSH — bản Windows viết riêng bằng C# (WinForms)
+# Tre SSH — bản Windows (C# WinForms)
 
-Dành cho máy Windows **không chạy được bản Tauri** (thiếu WebView2/UCRT — Windows 7/8/Server 2012…), và cho ai muốn một file `.exe` nhỏ gọn không cần cài đặt:
-
-| | Bản Tauri (`desktop/`) | Bản C# này (`winapp/`) |
-|---|---|---|
-| Giao diện | WebView2 (Edge) | WinForms — vẽ bằng Win32 có sẵn |
-| Runtime cần có | WebView2 Runtime + UCRT | **.NET Framework 4.6.2** — Windows 10 1607+ / Server 2016+ có sẵn; **Windows 8 / Server 2012 phải cài thêm** |
-| Kích thước | ~416 MB (kèm WebView2 offline) | **~7 MB, một file .exe** (đã nhúng sẵn các thư viện) |
-| Tính năng | đủ (terminal, SFTP, snippet…) | **terminal SSH** + quản lý server + duyệt/copy file (SFTP) |
+App Windows của dự án: một file `.exe` ~7 MB (đã nhúng sẵn các thư viện), giao diện WinForms, không cần WebView2.
+Cần **.NET Framework 4.6.2** — Windows 10 1607+ / Server 2016+ có sẵn; **Windows 8 / Server 2012 phải cài thêm**.
 
 Không cần cài đặt: chép `TreSSH.exe` vào máy rồi chạy.
 

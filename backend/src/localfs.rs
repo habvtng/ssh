@@ -1,6 +1,6 @@
 // Duyệt file trên CHÍNH MÁY chạy backend + copy qua lại với server SFTP.
 //
-// ⚠ CHỈ bật cho app desktop (backend chạy trên máy người dùng). Bản web hosted phải TẮT,
+// ⚠ CHỈ bật khi backend chạy trên máy của chính người dùng. Bản web hosted phải TẮT,
 // nếu không client duyệt được ổ đĩa của máy chủ. Cổng bật/tắt: ServerConfig.local_fs
 // (bin ssh-web đọc ENV LOCAL_FS=1, mặc định tắt).
 use axum::{extract::State, http::StatusCode, Json};

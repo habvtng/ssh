@@ -1,8 +1,6 @@
 /app/.build
 /app/.build-ios
 /app/dist
-/desktop/src-tauri/target
-/desktop/src-tauri/gen
 /backend/target
 /winapp/bin
 /winapp/obj

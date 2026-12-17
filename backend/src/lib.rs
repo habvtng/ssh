@@ -1,7 +1,5 @@
 // SSH Web Client — thư viện lõi: router + state + server.
-// Tách khỏi main.rs để dùng lại được ở 2 chỗ:
-//   - bin `ssh-web` (bản server/Docker, cấu hình qua ENV)
-//   - app desktop Tauri (Windows/macOS) nhúng thẳng server này vào tiến trình app.
+// Tách khỏi main.rs; bin `ssh-web` (bản server/Docker, cấu hình qua ENV) gọi vào đây.
 pub mod api;
 pub mod auth;
 pub mod crypto;
@@ -34,14 +32,13 @@ pub struct ServerConfig {
     pub static_dir: PathBuf,   // thư mục frontend (index.html + vendor/)
     pub master_key: [u8; 32],
     pub jwt_secret: String,
-    /// Cho duyệt/copy file trên máy chạy backend. Bật ở app desktop, TẮT ở bản web hosted.
+    /// Cho duyệt/copy file trên máy chạy backend. Chỉ bật khi tự chạy trên máy mình, TẮT ở bản web hosted.
     pub local_fs: bool,
 }
 
 /// Router phần động: REST `/api/*` + WebSocket `/ws/ssh/:id` (chưa có static).
-/// App desktop dùng cái này rồi tự gắn frontend nhúng sẵn trong binary.
 ///
-/// `local_fs` = cho phép duyệt/copy file trên chính máy chạy backend. Chỉ bật ở app desktop;
+/// `local_fs` = cho phép duyệt/copy file trên chính máy chạy backend. Chỉ bật khi tự chạy trên máy mình;
 /// bản web hosted bật là client duyệt được ổ đĩa máy chủ.
 pub fn build_api_router(state: AppState, local_fs: bool) -> Router {
     // Frontend hỏi cờ này để hiện (hay giấu) nguồn "💻 Máy này" ở màn 2 Server.
@@ -131,7 +128,6 @@ pub async fn bind_router(
 }
 
 /// Bind trước, trả về địa chỉ thật (biết được port khi bind ":0") + future phục vụ.
-/// App desktop cần địa chỉ này để trỏ cửa sổ webview vào đúng port.
 pub async fn bind(
     cfg: ServerConfig,
 ) -> anyhow::Result<(SocketAddr, impl std::future::Future<Output = std::io::Result<()>>)> {
